@@ -468,3 +468,607 @@ const subStepCount = 4;
   taskSystem.delete();
   console.log(`👍 threaded world: ${counters.contactCount} contacts, up to ${maxTasks} tasks per step`);
 })();
+
+
+// ----------------------------------------------------------------------------
+// Particles (LiquidFun for Box2D v3). These run against the default build (deluxe under Node.js)
+// and against the compat build, which has no threads, no SIMD and no shared memory.
+// ----------------------------------------------------------------------------
+const { default: CompatFactory } = await import('../build/dist/es/entry-compat.mjs');
+const compat = await CompatFactory();
+
+// A closed static box with interior [-halfWidth, halfWidth] x [0, height]
+const createContainer = (b2, worldId, halfWidth, height) => {
+  const groundId = b2.b2CreateBody(worldId, b2.b2DefaultBodyDef());
+  const shapeDef = b2.b2DefaultShapeDef();
+  const t = 0.25;
+  for (const [hx, hy, x, y] of [
+    [halfWidth + t, 0.5 * t, 0, -0.5 * t], [halfWidth + t, 0.5 * t, 0, height + 0.5 * t],
+    [0.5 * t, 0.5 * height + t, -halfWidth - 0.5 * t, 0.5 * height], [0.5 * t, 0.5 * height + t, halfWidth + 0.5 * t, 0.5 * height],
+  ]) {
+    const center = new b2.b2Vec2(x, y);
+    const box = b2.b2MakeOffsetBox(hx, hy, center, b2.b2Rot_identity);
+    b2.b2CreatePolygonShape(groundId, shapeDef, box);
+    box.delete();
+    center.delete();
+  }
+  shapeDef.delete();
+  return groundId;
+};
+
+const createSystem = (b2, worldId, radius, configure) => {
+  const def = b2.b2DefaultParticleSystemDef();
+  def.radius = radius;
+  configure?.(def);
+  const systemId = b2.b2CreateParticleSystem(worldId, def);
+  def.delete();
+  return systemId;
+};
+
+const createBoxGroup = (b2, systemId, x, y, hx, hy, flags = 0, groupFlags = 0, configure) => {
+  const def = b2.b2DefaultParticleGroupDef();
+  const box = b2.b2MakeBox(hx, hy);
+  const proxy = b2.b2MakePolygonProxy(box);
+  def.shape = proxy;
+  def.position.Set(x, y);
+  def.flags = flags;
+  def.groupFlags = groupFlags;
+  configure?.(def);
+  const groupId = b2.b2CreateParticleGroup(systemId, def);
+  proxy.delete();
+  box.delete();
+  def.delete();
+  return groupId;
+};
+
+const createDynamicBox = (b2, worldId, x, y, hx, hy, density) => {
+  const bd = b2.b2DefaultBodyDef();
+  bd.type = b2.b2BodyType.b2_dynamicBody;
+  bd.position.Set(x, y);
+  const bodyId = b2.b2CreateBody(worldId, bd);
+  const sd = b2.b2DefaultShapeDef();
+  sd.density = density;
+  const box = b2.b2MakeBox(hx, hy);
+  b2.b2CreatePolygonShape(bodyId, sd, box);
+  box.delete();
+  sd.delete();
+  bd.delete();
+  return bodyId;
+};
+
+// FNV-1a over the bytes of a typed array
+const hashBytes = (view) => {
+  const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; ++i) {
+    hash = Math.imul(hash ^ bytes[i], 0x01000193) >>> 0;
+  }
+  return hash;
+};
+
+const runParticleTests = (b2, label) => {
+  const { b2_waterParticle, b2_elasticParticle, b2_springParticle } = b2.b2ParticleFlag;
+  const { b2_rigidParticleGroup, b2_solidParticleGroup } = b2.b2ParticleGroupFlag;
+
+  // Water in a box with a floating dynamic body
+  (() => {
+    const worldId = b2.b2CreateWorld(b2.b2DefaultWorldDef());
+    createContainer(b2, worldId, 2, 4);
+    const systemId = createSystem(b2, worldId, 0.05);
+    assert(b2.b2ParticleSystem_IsValid(systemId));
+    assert.equal(b2.b2ParticleSystem_GetRadius(systemId), Math.fround(0.05));
+    const groupId = createBoxGroup(b2, systemId, 0, 0.8, 1.9, 0.75, b2_waterParticle);
+    const count = b2.b2ParticleSystem_GetParticleCount(systemId);
+    assert(count > 500, `expected a pool of particles, got ${count}`);
+    assert.equal(b2.b2ParticleGroup_GetParticleCount(groupId), count);
+    const bodyId = createDynamicBox(b2, worldId, 0, 3, 0.3, 0.2, 0.4);
+
+    // the same box without water lands on the floor
+    const dryWorldId = b2.b2CreateWorld(b2.b2DefaultWorldDef());
+    createContainer(b2, dryWorldId, 2, 4);
+    const dryBodyId = createDynamicBox(b2, dryWorldId, 0, 3, 0.3, 0.2, 0.4);
+
+    for (let i = 0; i < 180; ++i) {
+      b2.b2World_Step(worldId, timeStep, subStepCount);
+      b2.b2World_Step(dryWorldId, timeStep, subStepCount);
+    }
+
+    const positions = b2.b2ParticleSystem_GetPositions(systemId);
+    const radius = 0.05;
+    for (let i = 0; i < positions.length; i += 2) {
+      const x = positions[i];
+      const y = positions[i + 1];
+      assert(Number.isFinite(x) && Number.isFinite(y), `particle ${i / 2} is not finite`);
+      assert(Math.abs(x) < 2 + radius && y > -radius && y < 4 + radius, `particle ${i / 2} left the box: (${x}, ${y})`);
+    }
+    const y = b2.b2Body_GetPosition(bodyId).y;
+    const dryY = b2.b2Body_GetPosition(dryBodyId).y;
+    assert(Math.abs(dryY - 0.2) < 0.02, `dry box should rest on the floor, y = ${dryY}`);
+    assert(y > dryY + 0.5, `box should float on the water: y = ${y}, dry y = ${dryY}`);
+    assert(b2.b2ParticleSystem_GetBodyContactCount(systemId) > 0);
+    assert(b2.b2ParticleSystem_GetContactCount(systemId) > count);
+
+    const counters = b2.b2World_GetCounters(worldId);
+    assert.equal(counters.particleCount, count);
+    counters.delete();
+    const profile = b2.b2World_GetProfile(worldId);
+    assert(profile.particles >= 0 && profile.particles <= profile.step + 1e-3);
+    profile.delete();
+
+    // contacts: the zero copy word view and the object copies agree
+    const contactCount = b2.b2ParticleSystem_GetContactCount(systemId);
+    const contacts = b2.b2ParticleSystem_GetContacts(systemId);
+    assert(contacts instanceof Int32Array);
+    assert.equal(contacts.length, b2.B2_PARTICLE_CONTACT_WORDS * contactCount);
+    const contactFloats = new Float32Array(contacts.buffer, contacts.byteOffset, contacts.length);
+    const k = contactCount >> 1;
+    const contact = b2.b2ParticleSystem_GetContact(systemId, k);
+    const w = b2.B2_PARTICLE_CONTACT_WORDS * k;
+    assert.equal(contact.indexA, contacts[w]);
+    assert.equal(contact.indexB, contacts[w + 1]);
+    assert(contact.indexA < contact.indexB);
+    assert.equal(contact.flags, contacts[w + 2] >>> 0);
+    assert.equal(contact.weight, contactFloats[w + 3]);
+    assert.equal(contact.normal.x, contactFloats[w + 4]);
+    assert.equal(contact.normal.y, contactFloats[w + 5]);
+    assert.equal(b2.b2ParticleSystem_GetContact(systemId, contactCount), null);
+
+    const bodyContactCount = b2.b2ParticleSystem_GetBodyContactCount(systemId);
+    const bodyContacts = b2.b2ParticleSystem_GetBodyContacts(systemId);
+    assert.equal(bodyContacts.length, b2.B2_PARTICLE_BODY_CONTACT_WORDS * bodyContactCount);
+    const bodyContact = b2.b2ParticleSystem_GetBodyContact(systemId, 0);
+    assert.equal(bodyContact.particleIndex, bodyContacts[0]);
+    assert.equal(bodyContact.shapeId.index1, bodyContacts[1]);
+    assert.equal(bodyContact.shapeId.world0, bodyContacts[2] & 0xffff);
+    assert.equal(bodyContact.shapeId.generation, bodyContacts[2] >>> 16);
+    assert(b2.b2Shape_IsValid(bodyContact.shapeId));
+    assert.equal(bodyContact.mass, new Float32Array(bodyContacts.buffer, bodyContacts.byteOffset, 7)[6]);
+
+    // debug draw: one batch per system, copied into two views
+    const commandBuffer = new b2.DebugDrawCommandBuffer(1000);
+    b2.b2World_Draw(worldId, commandBuffer.GetDebugDraw());
+    assert.equal(commandBuffer.GetParticleBatchCount(), 1);
+    const batch = commandBuffer.GetParticleBatch(0);
+    assert.equal(batch.count, count);
+    assert(batch.hasColors === false && Math.abs(batch.radius - 0.05) < 1e-6);
+    assert.equal(commandBuffer.GetParticlePositions().length, 2 * count);
+    assert.equal(commandBuffer.GetParticleColors().length, 4 * count);
+    assert.equal(commandBuffer.GetParticlePositions()[1], b2.b2ParticleSystem_GetPositions(systemId)[1]);
+    commandBuffer.ClearCommands();
+    assert.equal(commandBuffer.GetParticleCount(), 0);
+    commandBuffer.delete();
+
+    b2.b2DestroyWorld(worldId);
+    b2.b2DestroyWorld(dryWorldId);
+    assert(!b2.b2ParticleSystem_IsValid(systemId));
+    console.log(`👍 ${label} particles: ${count} water particles stay in the box, the box floats at y = ${y.toFixed(3)} (${dryY.toFixed(3)} without water)`);
+  })();
+
+  // Buffer views: lengths, re-fetching after a step, writes through mutable views, heap growth
+  (() => {
+    const worldId = b2.b2CreateWorld(b2.b2DefaultWorldDef());
+    createContainer(b2, worldId, 2, 4);
+    const systemId = createSystem(b2, worldId, 0.05);
+    createBoxGroup(b2, systemId, 0, 0.5, 1, 0.4, b2_waterParticle, 0, (def) => def.color.Set(10, 20, 30, 255));
+    const n = b2.b2ParticleSystem_GetParticleCount(systemId);
+
+    const views = {
+      positions: [b2.b2ParticleSystem_GetPositions(systemId), Float32Array, 2],
+      velocities: [b2.b2ParticleSystem_GetVelocities(systemId), Float32Array, 2],
+      colors: [b2.b2ParticleSystem_GetColors(systemId), Uint8Array, 4],
+      flags: [b2.b2ParticleSystem_GetFlags(systemId), Uint32Array, 1],
+      weights: [b2.b2ParticleSystem_GetWeights(systemId), Float32Array, 1],
+      userData: [b2.b2ParticleSystem_GetParticleUserData(systemId), Uint32Array, 1],
+      groupIndices: [b2.b2ParticleSystem_GetGroupIndices(systemId), Int32Array, 1],
+      expirationTimes: [b2.b2ParticleSystem_GetExpirationTimes(systemId), Int32Array, 1],
+      indicesByExpirationTime: [b2.b2ParticleSystem_GetIndicesByExpirationTime(systemId), Int32Array, 1],
+    };
+    for (const [name, [view, type, components]] of Object.entries(views)) {
+      assert(view instanceof type, `${name} should be a ${type.name}`);
+      assert.equal(view.length, components * n, `${name} length`);
+    }
+    const colors = views.colors[0];
+    assert.deepEqual([...colors.subarray(0, 4)], [10, 20, 30, 255]);
+    assert(views.groupIndices[0].every((g) => g === 0));
+    const shared = typeof SharedArrayBuffer !== 'undefined' && views.positions[0].buffer instanceof SharedArrayBuffer;
+
+    // a single particle position read through the view matches the accessor
+    const p3 = b2.b2ParticleSystem_GetParticlePosition(systemId, 3);
+    assert.equal(views.positions[0][6], p3.x);
+    assert.equal(views.positions[0][7], p3.y);
+    p3.delete();
+
+    // the step re-sorts the particles: fetch the views again
+    const before = views.positions[0].slice();
+    b2.b2World_Step(worldId, timeStep, subStepCount);
+    const after = b2.b2ParticleSystem_GetPositions(systemId);
+    assert.equal(after.length, 2 * n);
+    assert(after.some((v, i) => v !== before[i]), 'positions should change after a step');
+
+    // writes through the mutable views take effect
+    const velocities = b2.b2ParticleSystem_GetMutableVelocities(systemId);
+    for (let i = 0; i < velocities.length; i += 2) {
+      velocities[i] = 0;
+      velocities[i + 1] = 3;
+    }
+    const v0 = b2.b2ParticleSystem_GetParticleVelocity(systemId, 0);
+    assert.equal(v0.y, 3);
+    v0.delete();
+    const meanY = (view) => { let sum = 0; for (let i = 1; i < view.length; i += 2) sum += view[i]; return sum / (view.length / 2); };
+    const yBefore = meanY(b2.b2ParticleSystem_GetPositions(systemId));
+    b2.b2World_Step(worldId, timeStep, subStepCount);
+    const yAfter = meanY(b2.b2ParticleSystem_GetPositions(systemId));
+    assert(yAfter > yBefore + 0.02, `particles should rise: ${yBefore} -> ${yAfter}`);
+
+    const mutablePositions = b2.b2ParticleSystem_GetMutablePositions(systemId);
+    mutablePositions[0] = 1.25;
+    mutablePositions[1] = 2.5;
+    const p0 = b2.b2ParticleSystem_GetParticlePosition(systemId, 0);
+    assert(p0.x === 1.25 && p0.y === 2.5);
+    p0.delete();
+
+    // the color view is writable too
+    b2.b2ParticleSystem_GetColors(systemId)[0] = 200;
+    assert.equal(b2.b2ParticleSystem_GetColors(systemId)[0], 200);
+
+    // heap growth: shared memory keeps old views working but they no longer cover the whole heap,
+    // non-shared memory detaches them. Either way, fetch the views again.
+    const old = b2.b2ParticleSystem_GetPositions(systemId);
+    const oldBuffer = old.buffer;
+    const bytes = 512 * 1024 * 1024;
+    const ptr = b2._malloc(bytes);
+    assert(ptr !== 0, 'expected the heap to grow');
+    const fresh = b2.b2ParticleSystem_GetPositions(systemId);
+    assert.equal(fresh.length, 2 * n);
+    assert(fresh.buffer.byteLength > bytes);
+    if (shared) {
+      assert.notEqual(fresh.buffer, oldBuffer);
+      assert.equal(old.length, 2 * n);
+      assert(oldBuffer.byteLength < fresh.buffer.byteLength);
+    } else {
+      assert.equal(old.length, 0, 'views over non-shared memory are detached by heap growth');
+    }
+    b2._free(ptr);
+
+    b2.b2DestroyWorld(worldId);
+    console.log(`👍 ${label} particles: buffer views (${shared ? 'SharedArrayBuffer' : 'ArrayBuffer'}), re-fetch after step, mutable views, heap growth`);
+  })();
+
+  // Groups: rigid and elastic aggregates, join, split, destroy in shape, handles, user data
+  (() => {
+    const worldDef = b2.b2DefaultWorldDef();
+    const worldId = b2.b2CreateWorld(worldDef);
+    worldDef.delete();
+    createContainer(b2, worldId, 3, 6);
+    const systemId = createSystem(b2, worldId, 0.05);
+
+    // a rigid circle falls freely: its aggregates follow
+    const circleDef = b2.b2DefaultParticleGroupDef();
+    const circleProxy = b2.b2MakeProxy(b2.b2Vec2_zero, 1, 0.3);
+    circleDef.shape = circleProxy;
+    circleDef.position.Set(-1.5, 4);
+    circleDef.groupFlags = b2_rigidParticleGroup | b2_solidParticleGroup;
+    circleDef.userData = 77;
+    const rigidId = b2.b2CreateParticleGroup(systemId, circleDef);
+    circleDef.delete();
+    circleProxy.delete();
+    assert.equal(b2.b2ParticleGroup_GetUserData(rigidId), 77);
+    assert.equal(b2.b2ParticleGroup_GetFlags(rigidId), b2_rigidParticleGroup | b2_solidParticleGroup);
+    const mass0 = b2.b2ParticleGroup_GetMass(rigidId);
+    assert(mass0 > 0 && b2.b2ParticleGroup_GetInertia(rigidId) > 0);
+    const c0 = b2.b2ParticleGroup_GetCenter(rigidId);
+
+    // an elastic box makes triads
+    const elasticId = createBoxGroup(b2, systemId, 1.5, 1, 0.3, 0.3, b2_elasticParticle);
+    assert(b2.b2ParticleSystem_GetTriadCount(systemId) > 0);
+    const triad = b2.b2ParticleSystem_GetTriad(systemId, 0);
+    assert(triad.indexA < triad.indexB && triad.indexB < triad.indexC);
+    assert.equal(b2.b2ParticleSystem_GetTriads(systemId).length, b2.B2_PARTICLE_TRIAD_WORDS * b2.b2ParticleSystem_GetTriadCount(systemId));
+    assert.equal(b2.b2ParticleGroup_GetAllParticleFlags(elasticId), b2_elasticParticle);
+
+    // a particle tracked through a handle and through user data
+    const tracked = 5;
+    const handle = b2.b2ParticleSystem_GetParticleHandle(systemId, tracked);
+    b2.b2ParticleSystem_GetParticleUserData(systemId)[tracked] = 4242;
+    const trackedGroup = b2.b2ParticleSystem_GetParticleGroup(systemId, tracked);
+    assert(b2.B2_ID_EQUALS(trackedGroup, rigidId));
+
+    for (let i = 0; i < 20; ++i) {
+      b2.b2World_Step(worldId, timeStep, subStepCount);
+    }
+
+    const c1 = b2.b2ParticleGroup_GetCenter(rigidId);
+    const v1 = b2.b2ParticleGroup_GetLinearVelocity(rigidId);
+    assert(c1.y < c0.y - 0.2, `rigid group should fall: ${c0.y} -> ${c1.y}`);
+    assert(Math.abs(c1.x - c0.x) < 1e-3);
+    assert(v1.y < -2, `rigid group velocity ${v1.y}`);
+    assert(Math.abs(b2.b2ParticleGroup_GetMass(rigidId) - mass0) < 1e-4 * mass0);
+    const pointVelocity = b2.b2ParticleGroup_GetLinearVelocityFromPoint(rigidId, c1);
+    assert(Math.abs(pointVelocity.y - v1.y) < 1e-4);
+    const transform = b2.b2ParticleGroup_GetTransform(rigidId);
+    // a rigid group's transform moves with it: it is displaced as much as the center of mass
+    assert(Math.abs(transform.p.x + 1.5 - (c1.x - c0.x)) < 1e-4 && Math.abs(transform.p.y - 4 - (c1.y - c0.y)) < 1e-4,
+      `transform (${transform.p.x}, ${transform.p.y})`);
+    for (const value of [c0, c1, v1, pointVelocity, transform]) value.delete();
+
+    const index = b2.b2ParticleSystem_GetParticleIndex(systemId, handle);
+    assert(index >= 0);
+    assert.equal(b2.b2ParticleSystem_GetParticleUserData(systemId)[index], 4242);
+    assert(b2.B2_ID_EQUALS(b2.b2ParticleSystem_GetParticleGroup(systemId, index), rigidId));
+
+    // join: elastic particles move to the rigid group's sibling, groupB is destroyed
+    const waterA = createBoxGroup(b2, systemId, -1.5, 1, 0.3, 0.3, b2_springParticle);
+    const waterB = createBoxGroup(b2, systemId, -0.8, 1, 0.3, 0.3, b2_springParticle);
+    const countA = b2.b2ParticleGroup_GetParticleCount(waterA);
+    const countB = b2.b2ParticleGroup_GetParticleCount(waterB);
+    const groupsBefore = b2.b2ParticleSystem_GetParticleGroupCount(systemId);
+    b2.b2JoinParticleGroups(waterA, waterB);
+    assert(!b2.b2ParticleGroup_IsValid(waterB));
+    assert.equal(b2.b2ParticleGroup_GetParticleCount(waterA), countA + countB);
+    assert.equal(b2.b2ParticleSystem_GetParticleGroupCount(systemId), groupsBefore - 1);
+    const ids = b2.b2ParticleSystem_GetParticleGroups(systemId, 16);
+    assert.equal(ids.length, groupsBefore - 1);
+    assert(ids.some((id) => b2.B2_ID_EQUALS(id, waterA)));
+
+    // split: two separate clusters of explicit positions become two groups
+    const points = [];
+    for (const cx of [-2, 2]) {
+      for (let i = 0; i < 3; ++i) for (let j = 0; j < 3; ++j) points.push({ x: cx + 0.075 * i, y: 0.075 * j });
+    }
+    const clusterDef = b2.b2DefaultParticleGroupDef();
+    clusterDef.SetPositions(points);
+    assert.equal(clusterDef.positionCount, 18);
+    clusterDef.position.Set(0, 5);
+    clusterDef.flags = b2_springParticle;
+    const clustersId = b2.b2CreateParticleGroup(systemId, clusterDef);
+    clusterDef.delete();
+    assert.equal(b2.b2ParticleGroup_GetParticleCount(clustersId), 18);
+    const groupCount = b2.b2ParticleSystem_GetParticleGroupCount(systemId);
+    b2.b2SplitParticleGroup(clustersId);
+    assert.equal(b2.b2ParticleSystem_GetParticleGroupCount(systemId), groupCount + 1);
+    assert.equal(b2.b2ParticleGroup_GetParticleCount(clustersId), 9);
+
+    // positions as interleaved numbers in a Float32Array
+    const lineDef = b2.b2DefaultParticleGroupDef();
+    lineDef.SetPositions(new Float32Array([0, 3, 0.1, 3, 0.2, 3]));
+    assert.deepEqual(lineDef.GetPositions(), [{ x: 0, y: 3 }, { x: 0.10000000149011612, y: 3 }, { x: 0.20000000298023224, y: 3 }]);
+    const lineId = b2.b2CreateParticleGroup(systemId, lineDef);
+    lineDef.delete();
+    assert.equal(b2.b2ParticleGroup_GetParticleCount(lineId), 3);
+
+    // destroy the particles inside a shape (removed in the next step)
+    const total = b2.b2ParticleSystem_GetParticleCount(systemId);
+    const circle = b2.b2MakeProxy(b2.b2Vec2_zero, 1, 0.2);
+    const xf = new b2.b2Transform();
+    xf.p.Set(0.1, 3);
+    xf.q = b2.b2Rot_identity;
+    const destroyed = b2.b2ParticleSystem_DestroyParticlesInShape(systemId, circle, xf);
+    assert.equal(destroyed, 3);
+    b2.b2World_Step(worldId, timeStep, subStepCount);
+    assert.equal(b2.b2ParticleSystem_GetParticleCount(systemId), total - destroyed);
+    assert(!b2.b2ParticleGroup_IsValid(lineId), 'an emptied group is destroyed');
+    circle.delete();
+    xf.delete();
+
+    // the handle survived all of that
+    const index2 = b2.b2ParticleSystem_GetParticleIndex(systemId, handle);
+    assert.equal(b2.b2ParticleSystem_GetParticleUserData(systemId)[index2], 4242);
+    b2.b2ParticleGroup_DestroyParticles(rigidId);
+    b2.b2World_Step(worldId, timeStep, subStepCount);
+    assert.equal(b2.b2ParticleSystem_GetParticleIndex(systemId, handle), -1, 'handles of destroyed particles map to -1');
+    b2.b2ParticleSystem_ReleaseParticleHandle(systemId, handle);
+
+    b2.b2DestroyWorld(worldId);
+    console.log(`👍 ${label} particles: rigid and elastic groups, handles, user data, join, split, destroy in shape`);
+  })();
+
+  // Queries, ray casts and lifetimes
+  (() => {
+    const worldId = b2.b2CreateWorld(b2.b2DefaultWorldDef());
+    createContainer(b2, worldId, 2, 4);
+    const systemId = createSystem(b2, worldId, 0.05);
+    createBoxGroup(b2, systemId, 0, 1, 1, 0.5, b2_waterParticle);
+    b2.b2World_Step(worldId, timeStep, subStepCount);
+
+    const aabb = new b2.b2AABB();
+    aabb.lowerBound.Set(-0.5, 0.25);
+    aabb.upperBound.Set(0.5, 0.75);
+    const found = new Set();
+    b2.b2ParticleSystem_OverlapAABB(systemId, aabb, (index) => { found.add(index); return true; });
+    const positions = b2.b2ParticleSystem_GetPositions(systemId);
+    let expected = 0;
+    for (let i = 0; i < positions.length; i += 2) {
+      if (positions[i] > -0.5 && positions[i] < 0.5 && positions[i + 1] > 0.25 && positions[i + 1] < 0.75) expected++;
+    }
+    assert(expected > 0);
+    assert.equal(found.size, expected);
+    let stopped = 0;
+    b2.b2ParticleSystem_OverlapAABB(systemId, aabb, () => { stopped++; return false; });
+    assert.equal(stopped, 1);
+    aabb.delete();
+
+    const proxy = b2.b2MakeProxy(b2.b2Vec2_zero, 1, 0.3);
+    const xf = new b2.b2Transform();
+    xf.p.Set(0, 1);
+    xf.q = b2.b2Rot_identity;
+    let inCircle = 0;
+    b2.b2ParticleSystem_OverlapShape(systemId, proxy, xf, (index) => {
+      const x = positions[2 * index];
+      const y = positions[2 * index + 1];
+      assert(Math.hypot(x, y - 1) <= 0.3 + 1e-5);
+      inCircle++;
+      return true;
+    });
+    assert(inCircle > 0);
+    proxy.delete();
+    xf.delete();
+
+    // the closest hit of a ray from the left wall into the pool
+    const origin = new b2.b2Vec2(-1.9, 0.5);
+    const translation = new b2.b2Vec2(3.8, 0);
+    let closest = null;
+    b2.b2ParticleSystem_CastRay(systemId, origin, translation, (index, point, normal, fraction) => {
+      assert(typeof point.x === 'number' && typeof normal.y === 'number');
+      closest = { index, point, fraction };
+      return fraction;
+    });
+    assert(closest !== null && closest.fraction > 0 && closest.fraction < 1);
+    let hits = 0;
+    b2.b2ParticleSystem_CastRay(systemId, origin, translation, () => { hits++; return 1; });
+    assert(hits > 1);
+    origin.delete();
+    translation.delete();
+
+    // lifetimes
+    const lifetimeSystemId = createSystem(b2, worldId, 0.05, (def) => { def.gravityScale = 0; });
+    const particleDef = b2.b2DefaultParticleDef();
+    particleDef.lifetime = 0.5;
+    particleDef.position.Set(0, 3);
+    const first = b2.b2ParticleSystem_CreateParticle(lifetimeSystemId, particleDef);
+    assert.equal(first, 0);
+    particleDef.lifetime = 0;
+    particleDef.position.Set(0.5, 3);
+    b2.b2ParticleSystem_CreateParticle(lifetimeSystemId, particleDef);
+    particleDef.delete();
+    const lifetime = b2.b2ParticleSystem_GetParticleLifetime(lifetimeSystemId, first);
+    assert(Math.abs(lifetime - 0.5) < 0.05, `lifetime ${lifetime}`);
+    const expirations = b2.b2ParticleSystem_GetExpirationTimes(lifetimeSystemId);
+    assert.equal(expirations.length, 2);
+    assert(expirations[0] > 0 && expirations[1] <= 0);
+    assert(Math.abs(b2.b2ParticleSystem_ExpirationTimeToLifetime(lifetimeSystemId, expirations[0]) - lifetime) < 1e-4);
+    for (let i = 0; i < 40; ++i) b2.b2World_Step(worldId, timeStep, subStepCount);
+    assert.equal(b2.b2ParticleSystem_GetParticleCount(lifetimeSystemId), 1, 'the particle with a lifetime expired');
+
+    // destruction by age at the maximum count (set the maximum before the buffers are allocated: as in
+    // LiquidFun it limits the buffer capacity)
+    const fullSystemId = createSystem(b2, worldId, 0.05, (def) => { def.maxCount = 10; def.destroyByAge = true; });
+    assert(b2.b2ParticleSystem_GetDestructionByAge(fullSystemId));
+    assert.equal(b2.b2ParticleSystem_GetMaxParticleCount(fullSystemId), 10);
+    const def = b2.b2DefaultParticleDef();
+    for (let i = 0; i < 25; ++i) {
+      def.position.Set(-1 + 0.15 * i, 2);
+      def.userData = i + 1;
+      assert(b2.b2ParticleSystem_CreateParticle(fullSystemId, def) >= 0);
+    }
+    def.delete();
+    assert.equal(b2.b2ParticleSystem_GetParticleCount(fullSystemId), 10);
+    const userData = [...b2.b2ParticleSystem_GetParticleUserData(fullSystemId)].sort((a, b) => a - b);
+    assert.deepEqual(userData, [16, 17, 18, 19, 20, 21, 22, 23, 24, 25], 'the newest particles survive');
+
+    b2.b2DestroyWorld(worldId);
+    console.log(`👍 ${label} particles: AABB and shape queries, ray cast, lifetimes, destruction by age`);
+  })();
+
+  // The class API
+  (() => {
+    const world = new b2.World(b2.b2DefaultWorldDef());
+    const systemDef = b2.b2DefaultParticleSystemDef();
+    systemDef.radius = 0.1;
+    systemDef.userData = 9;
+    const system = world.CreateParticleSystem(systemDef);
+    systemDef.delete();
+    assert(system.IsValid());
+    assert.equal(system.GetUserData(), 9);
+    assert.equal(system.GetWorld().index1, world.GetPointer());
+    const groupDef = b2.b2DefaultParticleGroupDef();
+    const proxy = b2.b2MakeProxy(b2.b2Vec2_zero, 1, 0.5);
+    groupDef.shape = proxy;
+    const group = system.CreateParticleGroup(groupDef);
+    const other = system.CreateParticleGroup(groupDef);
+    groupDef.delete();
+    proxy.delete();
+    const count = group.GetParticleCount();
+    assert(count > 0);
+    assert.equal(system.GetPositions().length, 4 * count);
+    assert(b2.B2_ID_EQUALS(group.GetParticleSystem(), system.GetId()));
+    const packed = b2.b2StoreParticleGroupId(group.GetId());
+    assert.equal(typeof packed, 'bigint');
+    assert(b2.B2_ID_EQUALS(b2.b2LoadParticleGroupId(packed), group.GetId()));
+    assert(b2.B2_ID_EQUALS(b2.b2LoadParticleSystemId(b2.b2StoreParticleSystemId(system.GetId())), system.GetId()));
+    group.Join(other);
+    assert(!other.IsValid());
+    other.delete(); // safe: Box2D already destroyed it
+    assert.equal(group.GetParticleCount(), 2 * count);
+    world.Step(timeStep, subStepCount);
+    let n = 0;
+    const box = new b2.b2AABB();
+    box.lowerBound.Set(-10, -10);
+    box.upperBound.Set(10, 10);
+    system.OverlapAABB(box, () => { n++; return true; });
+    box.delete();
+    assert.equal(n, 2 * count);
+    group.delete(); // owning: destroys the group and its particles
+    world.Step(timeStep, subStepCount);
+    assert.equal(system.GetParticleCount(), 0);
+    world.Destroy();
+    assert(!system.IsValid());
+    system.delete(); // safe: destroyed with the world
+    console.log(`👍 ${label} particles: class API`);
+  })();
+};
+
+runParticleTests(box2d, 'deluxe');
+runParticleTests(compat, 'compat');
+
+
+// Particles: identical results with the enkiTS task system, single threaded, with the pull model and
+// in the compat build (no SIMD)
+(() => {
+  const steps = 120;
+  const build = (b2, createWorld) => {
+    const worldId = createWorld();
+    createContainer(b2, worldId, 2, 4);
+    const systemId = createSystem(b2, worldId, 0.04);
+    createBoxGroup(b2, systemId, -1.2, 1.3, 0.75, 1.25, b2.b2ParticleFlag.b2_waterParticle);
+    createBoxGroup(b2, systemId, 1, 2, 0.3, 0.3, b2.b2ParticleFlag.b2_elasticParticle);
+    createDynamicBox(b2, worldId, 1, 3.5, 0.3, 0.2, 0.5);
+    return { worldId, systemId };
+  };
+  const result = (b2, { worldId, systemId }) => ({
+    positions: hashBytes(b2.b2ParticleSystem_GetPositions(systemId)),
+    velocities: hashBytes(b2.b2ParticleSystem_GetVelocities(systemId)),
+    bodies: b2.b2World_GetStateHash(worldId),
+    count: b2.b2ParticleSystem_GetParticleCount(systemId),
+  });
+
+  const single = build(box2d, () => box2d.b2CreateWorld(box2d.b2DefaultWorldDef()));
+  for (let i = 0; i < steps; ++i) box2d.b2World_Step(single.worldId, timeStep, subStepCount);
+
+  const taskSystem = new box2d.TaskSystem(3);
+  const threaded = build(box2d, () => box2d.b2CreateThreadedWorld(box2d.b2DefaultWorldDef(), taskSystem));
+  let particleTasks = 0;
+  for (let i = 0; i < steps; ++i) {
+    box2d.b2World_Step(threaded.worldId, timeStep, subStepCount);
+    particleTasks = Math.max(particleTasks, taskSystem.GetActiveTaskCount());
+    taskSystem.ClearTasks();
+  }
+  assert.equal(box2d.b2World_GetWorkerCount(threaded.worldId), 3);
+
+  const pull = build(box2d, () => box2d.b2CreateWorld(box2d.b2DefaultWorldDef()));
+  const taskTypes = new Set();
+  for (let i = 0; i < steps; ++i) {
+    for (let batch = box2d.b2World_BeginStep(pull.worldId, timeStep, subStepCount); batch.count > 0; batch = box2d.b2World_ContinueStep(pull.worldId)) {
+      for (let t = 0; t < batch.count; ++t) taskTypes.add(batch.GetTaskType(t).value);
+      batch.RunAll();
+      batch.delete();
+    }
+  }
+  assert(taskTypes.has(box2d.b2TaskType.b2_taskParticles.value), 'the particle step runs as b2_taskParticles tasks');
+
+  const compatWorld = build(compat, () => compat.b2CreateWorld(compat.b2DefaultWorldDef()));
+  for (let i = 0; i < steps; ++i) compat.b2World_Step(compatWorld.worldId, timeStep, subStepCount);
+
+  const expected = result(box2d, single);
+  assert.deepEqual(result(box2d, threaded), expected, 'threaded and single threaded particles differ');
+  assert.deepEqual(result(box2d, pull), expected, 'pull model and push model particles differ');
+  // Box2D is deterministic across platforms, and the particle SIMD paths match the scalar ones
+  assert.deepEqual(result(compat, compatWorld), expected, 'the compat build (no SIMD) differs');
+
+  // the threaded world really ran the particle step on the workers
+  assert(particleTasks > 0);
+
+  for (const { worldId } of [single, threaded, pull]) box2d.b2DestroyWorld(worldId);
+  compat.b2DestroyWorld(compatWorld.worldId);
+  taskSystem.delete();
+  console.log(`👍 particles: identical positions with 3 enkiTS workers, single threaded, pull model and the compat build (hash ${expected.positions.toString(16)})`);
+})();

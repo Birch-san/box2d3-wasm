@@ -1,0 +1,153 @@
+# Documentation comments that shell/modify_emscripten_dts.awk inserts into the generated declarations.
+# A block starts with a line "@ name name ...": its comment is printed before every member declaration
+# (an indented `name(` or `name:` line) with one of these names. "Type.name" only matches members of
+# interfaces whose name contains Type (so ParticleSystem.X matches ParticleSystem and
+# BasicParticleSystemInterface). Lines starting with # are ignored.
+
+@ b2ParticleSystem_GetPositions ParticleSystem.GetPositions
+/**
+ * Particle positions relative to the system origin, as a zero copy view over wasm memory:
+ * [x0, y0, x1, y1, ...], length 2 * particle count. Read only (use GetMutablePositions to write).
+ *
+ * The view is invalidated by b2World_Step (particles are re-sorted every step, so indices change),
+ * by particle or group creation and destruction, and by wasm heap growth (any allocation may grow it).
+ * Fetch it again every frame and do not keep it across those calls. In the threaded (deluxe) build
+ * the view is backed by a SharedArrayBuffer; copy it with .slice() for APIs that reject shared memory.
+ */
+@ b2ParticleSystem_GetVelocities ParticleSystem.GetVelocities
+/**
+ * Particle velocities, a zero copy Float32Array view [vx0, vy0, vx1, vy1, ...], length 2 * particle
+ * count. Read only (use GetMutableVelocities to write). Invalidated like GetPositions: fetch it again
+ * after every step, particle or group creation/destruction and heap growth.
+ */
+@ b2ParticleSystem_GetMutablePositions ParticleSystem.GetMutablePositions
+/**
+ * Writable view of the particle positions [x0, y0, ...], relative to the system origin. Writes take
+ * effect directly. Fetching it invalidates cached group aggregates and the query index, so prefer
+ * GetPositions for reading. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetMutableVelocities ParticleSystem.GetMutableVelocities
+/**
+ * Writable view of the particle velocities [vx0, vy0, ...]. Writes take effect directly. Fetching it
+ * invalidates cached group aggregates. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetColors ParticleSystem.GetColors
+/**
+ * Writable view of the particle colors [r0, g0, b0, a0, r1, ...] (bytes), length 4 * particle count.
+ * Allocates the color buffer on first use. Invalidated like GetPositions. Wrap it as
+ * new Uint8ClampedArray(view.buffer, view.byteOffset, view.length) if you need a clamped array.
+ */
+@ b2ParticleSystem_GetFlags ParticleSystem.GetFlags
+/**
+ * Particle flags (b2ParticleFlag bits), one per particle. Read only: use SetParticleFlags to change
+ * them. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetWeights ParticleSystem.GetWeights
+/**
+ * Particle weights (dimensionless density) computed in the last step, one per particle. Read only.
+ * Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetParticleUserData ParticleSystem.GetParticleUserData
+/**
+ * Writable view of the per particle user data, one 32 bit integer per particle (0 means none).
+ * User data is carried through the re-sorting, so it identifies particles across steps. Allocates
+ * the buffer on first use. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetGroupIndices ParticleSystem.GetGroupIndices
+/**
+ * Group of each particle: -1 for none, otherwise the internal group index, which is
+ * b2ParticleGroupId.index1 - 1. Read only. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetExpirationTimes ParticleSystem.GetExpirationTimes
+/**
+ * Expiration times in units of the lifetime granularity (positive: expires then; <= 0: infinite
+ * lifetime). Enables lifetime tracking. Read only. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetIndicesByExpirationTime ParticleSystem.GetIndicesByExpirationTime
+/**
+ * Particle indices sorted by expiration time (infinite lifetimes first, oldest first, then finite
+ * lifetimes, latest expiration first). Enables lifetime tracking. Read only. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetContacts ParticleSystem.GetContacts
+/**
+ * Particle contacts of the last step as a zero copy Int32Array, B2_PARTICLE_CONTACT_WORDS (6) words
+ * per contact: [indexA, indexB, flags, weight (float bits), normal.x (float bits), normal.y (float bits)].
+ * Read the floats through new Float32Array(view.buffer, view.byteOffset, view.length) and flags with
+ * >>> 0. Use GetContact(i) for a plain object copy. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetBodyContacts ParticleSystem.GetBodyContacts
+/**
+ * Particle versus shape contacts of the last step (sorted by particle index) as a zero copy
+ * Int32Array, B2_PARTICLE_BODY_CONTACT_WORDS (7) words per contact: [particleIndex, shapeId.index1,
+ * shapeId.world0 | shapeId.generation << 16, weight (float bits), normal.x (float bits),
+ * normal.y (float bits), mass (float bits)]. Use GetBodyContact(i) for a plain object copy.
+ * Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetPairs ParticleSystem.GetPairs
+/**
+ * Spring and barrier pairs as a zero copy Int32Array, B2_PARTICLE_PAIR_WORDS (5) words per pair:
+ * [indexA, indexB, flags, strength (float bits), distance (float bits)]. Use GetPair(i) for a copy.
+ * Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetTriads ParticleSystem.GetTriads
+/**
+ * Elastic triads as a zero copy Int32Array, B2_PARTICLE_TRIAD_WORDS (15) words per triad:
+ * [indexA, indexB, indexC, flags, strength, pa.x, pa.y, pb.x, pb.y, pc.x, pc.y, ka, kb, kc, s]
+ * (everything after flags is float bits). Use GetTriad(i) for a copy. Invalidated like GetPositions.
+ */
+@ b2ParticleSystem_GetContact ParticleSystem.GetContact b2ParticleSystem_GetBodyContact ParticleSystem.GetBodyContact b2ParticleSystem_GetPair ParticleSystem.GetPair b2ParticleSystem_GetTriad ParticleSystem.GetTriad
+/**
+ * A plain object copy of one element of the corresponding buffer, or null when the index is out of
+ * range. Particle indices in it are valid until the next step or particle creation/destruction.
+ */
+@ b2ParticleSystem_OverlapAABB ParticleSystem.OverlapAABB b2ParticleSystem_OverlapShape ParticleSystem.OverlapShape
+/**
+ * Calls the callback with the index of every particle whose center is inside the box or shape
+ * (relative to the system origin). Return false to stop. The callback runs synchronously.
+ */
+@ b2ParticleSystem_CastRay ParticleSystem.CastRay
+/**
+ * Ray cast against the particles (origin relative to the system origin). The callback gets plain
+ * {x, y} objects and returns -1 to ignore the particle, 0 to stop, the fraction to clip the ray or 1
+ * to continue.
+ */
+@ b2ParticleSystem_CreateParticle ParticleSystem.CreateParticle
+/**
+ * Creates a particle and returns its current index (or -1 when the system is full). The index is
+ * only valid until the next step or particle creation/destruction: use GetParticleHandle or the
+ * particle user data to track a particle.
+ */
+@ b2ParticleSystem_GetParticleHandle ParticleSystem.GetParticleHandle
+/**
+ * A handle that stays valid while particles are re-sorted. Use GetParticleIndex(handle) to find
+ * the particle's current index (-1 once it is destroyed) and ReleaseParticleHandle when done.
+ */
+@ b2ParticleGroupDef.SetPositions
+/**
+ * Explicit particle positions in group local coordinates: an array of {x, y} or a Float32Array
+ * (or number array) of interleaved x, y. The points are copied into the definition.
+ */
+@ b2MakePolygonProxy
+/** A b2ShapeProxy with the vertices and radius of a polygon, for b2ParticleGroupDef.shape. */
+@ b2ShapeProxy_SetPoints
+/** Sets the points (an array of {x, y} or interleaved x, y numbers) and count of a b2ShapeProxy. */
+@ B2_PARTICLE_CONTACT_WORDS B2_PARTICLE_BODY_CONTACT_WORDS B2_PARTICLE_PAIR_WORDS B2_PARTICLE_TRIAD_WORDS
+/** Number of 32 bit words per element in the corresponding particle buffer view. */
+@ DebugDrawCommandBuffer.GetParticlePositions
+/**
+ * Positions [x, y, ...] of the particles drawn since the last ClearCommands, relative to the draw
+ * origin (SetOrigin). Batch i covers particles [start, start + count). Zero copy view: read it before
+ * the next b2World_Draw or ClearCommands.
+ */
+@ DebugDrawCommandBuffer.GetParticleColors
+/** Colors [r, g, b, a, ...] of the particles drawn since the last ClearCommands. Zero copy view. */
+@ World.CreateParticleSystem
+/**
+ * Creates a particle system owned by the returned object: deleting the object destroys the system
+ * (unless it is already gone, e.g. because its world was destroyed).
+ */
+@ ParticleSystem.CreateParticleGroup
+/**
+ * Creates a particle group owned by the returned object: deleting the object destroys the group and
+ * its particles, unless Box2D already destroyed it (join, empty group, destroyed system or world).
+ */

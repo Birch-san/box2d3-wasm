@@ -87,7 +87,7 @@ async function loadSample(url) {
 	sampleLoading = false;
 }
 
-const debugDrawFlagKeys = ['drawShapes', 'drawJoints', 'drawJointExtras', 'drawBounds', 'drawMass', 'drawBodyNames', 'drawContacts', 'drawGraphColors', 'drawContactFeatures', 'drawContactNormals', 'drawContactForces', 'drawFrictionForces', 'drawIslands'];
+const debugDrawFlagKeys = ['drawShapes', 'drawJoints', 'drawJointExtras', 'drawBounds', 'drawMass', 'drawBodyNames', 'drawContacts', 'drawGraphColors', 'drawContactFeatures', 'drawContactNormals', 'drawContactForces', 'drawFrictionForces', 'drawIslands', 'drawParticles'];
 function updateDebugDrawFlags(){
 	const debugDrawFlags = {};
 	debugDrawFlagKeys.forEach((key) => {

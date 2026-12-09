@@ -278,6 +278,7 @@ export default class Sample{
 		this.m_totalProfile.bullets += profile.bullets;
 		this.m_totalProfile.sleepIslands += profile.sleepIslands;
 		this.m_totalProfile.sensors += profile.sensors;
+		this.m_totalProfile.particles += profile.particles;
 
 		this.m_maxProfile.step = Math.max(this.m_maxProfile.step, profile.step);
 		this.m_maxProfile.pairs = Math.max(this.m_maxProfile.pairs, profile.pairs);
@@ -301,6 +302,7 @@ export default class Sample{
 		this.m_maxProfile.bullets = Math.max(this.m_maxProfile.bullets, profile.bullets);
 		this.m_maxProfile.sleepIslands = Math.max(this.m_maxProfile.sleepIslands, profile.sleepIslands);
 		this.m_maxProfile.sensors = Math.max(this.m_maxProfile.sensors, profile.sensors);
+		this.m_maxProfile.particles = Math.max(this.m_maxProfile.particles, profile.particles);
 
 		if(settings.profile){
 			this.m_aveProfile.step = this.m_totalProfile.step / this.m_stepCount;
@@ -325,6 +327,7 @@ export default class Sample{
 			this.m_aveProfile.bullets = this.m_totalProfile.bullets / this.m_stepCount;
 			this.m_aveProfile.sleepIslands = this.m_totalProfile.sleepIslands / this.m_stepCount;
 			this.m_aveProfile.sensors = this.m_totalProfile.sensors / this.m_stepCount;
+			this.m_aveProfile.particles = this.m_totalProfile.particles / this.m_stepCount;
 
 			m_textLine = DrawString(5, m_textLine, `step [ave] (max) = ${profile.step.toFixed(2)} [${this.m_aveProfile.step.toFixed(2)}] (${this.m_maxProfile.step.toFixed(2)})`);
 			m_textLine = DrawString(5, m_textLine, `pairs [ave] (max) = ${profile.pairs.toFixed(2)} [${this.m_aveProfile.pairs.toFixed(2)}] (${this.m_maxProfile.pairs.toFixed(2)})`);
@@ -348,6 +351,7 @@ export default class Sample{
 			m_textLine = DrawString(5, m_textLine, `sleep islands [ave] (max) = ${profile.sleepIslands.toFixed(2)} [${this.m_aveProfile.sleepIslands.toFixed(2)}] (${this.m_maxProfile.sleepIslands.toFixed(2)})`);
 			m_textLine = DrawString(5, m_textLine, `bullets [ave] (max) = ${profile.bullets.toFixed(2)} [${this.m_aveProfile.bullets.toFixed(2)}] (${this.m_maxProfile.bullets.toFixed(2)})`);
 			m_textLine = DrawString(5, m_textLine, `sensors [ave] (max) = ${profile.sensors.toFixed(2)} [${this.m_aveProfile.sensors.toFixed(2)}] (${this.m_maxProfile.sensors.toFixed(2)})`);
+			m_textLine = DrawString(5, m_textLine, `particles [ave] (max) = ${profile.particles.toFixed(2)} [${this.m_aveProfile.particles.toFixed(2)}] (${this.m_maxProfile.particles.toFixed(2)})`);
 		}
 		profile.delete();
 		return m_textLine;
@@ -397,4 +401,5 @@ const profileInterface = {
 	bullets: 0,
 	sleepIslands: 0,
 	sensors: 0,
+	particles: 0,
 };

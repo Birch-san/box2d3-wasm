@@ -43,6 +43,14 @@ export default {
     "Desk Lamp": "./categories/joints/deskLamp.mjs",
     "Theo Jansen": "./categories/joints/theoJansen.mjs"
   },
+  "Particles": {
+    "Color Mixing": "./categories/particles/colorMixing.mjs",
+    "Dam Break": "./categories/particles/damBreak.mjs",
+    "Faucet": "./categories/particles/faucet.mjs",
+    "Soup": "./categories/particles/soup.mjs",
+    "Surface Tension": "./categories/particles/surfaceTension.mjs",
+    "Wave Machine": "./categories/particles/waveMachine.mjs"
+  },
   "Restitution": {
     "Box Restitution": "./categories/restitution/boxRestitution.mjs",
     "Circle Restitution": "./categories/restitution/circleRestitution.mjs",

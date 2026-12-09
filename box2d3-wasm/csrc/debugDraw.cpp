@@ -20,6 +20,19 @@ enum DebugDrawCommandType {
 
 static constexpr size_t COMMAND_DATA_SIZE = 32;
 
+// One particle system drawn by b2World_Draw. Its particles are [start, start + count) in the particle
+// position (x, y relative to the draw origin) and color (r, g, b, a) buffers.
+struct ParticleBatch {
+    int start;
+    int count;
+    float radius;
+    // false when the system has no color buffer: all its colors are set to the default color.
+    bool hasColors;
+};
+
+EMSCRIPTEN_DECLARE_VAL_TYPE(ParticlePositionsView);
+EMSCRIPTEN_DECLARE_VAL_TYPE(ParticleColorsView);
+
 struct DebugDrawCommand {
     uint8_t commandType;
     uint32_t color;
@@ -201,6 +214,54 @@ public:
             self->commands.push_back(cmd);
         };
 
+        // Particles arrive as a whole buffer per system. Copy the visible ones, relative to the draw
+        // origin, so JS can render every particle of a frame from two typed array views.
+        debugDraw.DrawParticlesFcn = [](const b2Vec2* centers, b2Pos origin, float radius, const b2ParticleColor* colors, int count, void* context) {
+            auto* self = static_cast<DebugDrawCommandBuffer*>(context);
+            if (count <= 0) return;
+
+            // Cull against the drawing bounds, grown by the radius, in the system frame.
+            b2AABB bounds = self->debugDraw.drawingBounds;
+            bool cull = bounds.lowerBound.x <= bounds.upperBound.x && bounds.lowerBound.y <= bounds.upperBound.y;
+            double lowerX = static_cast<double>(bounds.lowerBound.x) - origin.x - radius;
+            double lowerY = static_cast<double>(bounds.lowerBound.y) - origin.y - radius;
+            double upperX = static_cast<double>(bounds.upperBound.x) - origin.x + radius;
+            double upperY = static_cast<double>(bounds.upperBound.y) - origin.y + radius;
+            float offsetX = self->RelX(origin.x);
+            float offsetY = self->RelY(origin.y);
+
+            ParticleBatch batch{ static_cast<int>(self->particleCount), 0, radius, colors != nullptr };
+            self->particlePositions.resize(2 * (self->particleCount + count));
+            self->particleColors.resize(4 * (self->particleCount + count));
+            float* positions = self->particlePositions.data() + 2 * self->particleCount;
+            uint8_t* rgba = self->particleColors.data() + 4 * self->particleCount;
+            int written = 0;
+            for (int i = 0; i < count; ++i) {
+                b2Vec2 c = centers[i];
+                if (cull && (c.x < lowerX || upperX < c.x || c.y < lowerY || upperY < c.y)) continue;
+                positions[2 * written] = offsetX + c.x;
+                positions[2 * written + 1] = offsetY + c.y;
+                if (colors != nullptr) {
+                    rgba[4 * written] = colors[i].r;
+                    rgba[4 * written + 1] = colors[i].g;
+                    rgba[4 * written + 2] = colors[i].b;
+                    rgba[4 * written + 3] = colors[i].a;
+                } else {
+                    // b2_colorBox2DBlue, as Box2D's fallback point drawing
+                    rgba[4 * written] = 0x30;
+                    rgba[4 * written + 1] = 0xAE;
+                    rgba[4 * written + 2] = 0xBF;
+                    rgba[4 * written + 3] = 0xFF;
+                }
+                ++written;
+            }
+            batch.count = written;
+            self->particleCount += written;
+            if (written > 0) {
+                self->particleBatches.push_back(batch);
+            }
+        };
+
         // Bounds are drawn as a closed polygon outline.
         debugDraw.DrawBoundsFcn = [](b2AABB aabb, b2HexColor color, void* context) {
             auto* self = static_cast<DebugDrawCommandBuffer*>(context);
@@ -224,7 +285,28 @@ public:
     }
 
     b2DebugDraw* GetDebugDraw() { return &debugDraw; }
-    void ClearCommands() { commands.clear(); }
+    void ClearCommands() {
+        commands.clear();
+        particleBatches.clear();
+        particleCount = 0;
+    }
+
+    // Particles drawn since the last ClearCommands. The views alias wasm memory: read them before
+    // the next b2World_Draw or ClearCommands (or wasm heap growth).
+    int GetParticleBatchCount() const { return static_cast<int>(particleBatches.size()); }
+    ParticleBatch GetParticleBatch(int index) const {
+        if (index < 0 || index >= static_cast<int>(particleBatches.size())) return ParticleBatch{ 0, 0, 0.0f, false };
+        return particleBatches[index];
+    }
+    int GetParticleCount() const { return static_cast<int>(particleCount); }
+    // x, y per particle, relative to the origin (SetOrigin)
+    ParticlePositionsView GetParticlePositions() const {
+        return ParticlePositionsView(emscripten::val(emscripten::typed_memory_view(2 * particleCount, particlePositions.data())));
+    }
+    // r, g, b, a per particle
+    ParticleColorsView GetParticleColors() const {
+        return ParticleColorsView(emscripten::val(emscripten::typed_memory_view(4 * particleCount, particleColors.data())));
+    }
 
     // World positions are emitted relative to this origin. Set it near the camera, so positions far
     // from the world origin keep their precision when they are narrowed to floats (large worlds).
@@ -255,11 +337,18 @@ private:
     b2DebugDraw debugDraw;
     std::vector<DebugDrawCommand> commands;
     size_t maxCommands;
+    std::vector<ParticleBatch> particleBatches;
+    std::vector<float> particlePositions;
+    std::vector<uint8_t> particleColors;
+    size_t particleCount = 0;
     double originX = 0.0;
     double originY = 0.0;
 };
 
 EMSCRIPTEN_BINDINGS(debug_draw_buffer) {
+    emscripten::register_type<ParticlePositionsView>("Float32Array");
+    emscripten::register_type<ParticleColorsView>("Uint8Array");
+
     emscripten::class_<DebugDrawCommandBuffer>("DebugDrawCommandBuffer")
         .constructor()
         .constructor<size_t>()
@@ -271,6 +360,18 @@ EMSCRIPTEN_BINDINGS(debug_draw_buffer) {
         .function("SetOrigin", &DebugDrawCommandBuffer::SetOrigin)
         .function("GetOriginX", &DebugDrawCommandBuffer::GetOriginX)
         .function("GetOriginY", &DebugDrawCommandBuffer::GetOriginY)
+        .function("GetParticleBatchCount", &DebugDrawCommandBuffer::GetParticleBatchCount)
+        .function("GetParticleBatch", &DebugDrawCommandBuffer::GetParticleBatch)
+        .function("GetParticleCount", &DebugDrawCommandBuffer::GetParticleCount)
+        .function("GetParticlePositions", &DebugDrawCommandBuffer::GetParticlePositions)
+        .function("GetParticleColors", &DebugDrawCommandBuffer::GetParticleColors)
+        ;
+
+    emscripten::value_object<ParticleBatch>("ParticleBatch")
+        .field("start", &ParticleBatch::start)
+        .field("count", &ParticleBatch::count)
+        .field("radius", &ParticleBatch::radius)
+        .field("hasColors", &ParticleBatch::hasColors)
         ;
 
     emscripten::enum_<DebugDrawCommandType>("DebugDrawCommandType")

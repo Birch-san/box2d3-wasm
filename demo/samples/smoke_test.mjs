@@ -134,7 +134,8 @@ for (let i = 0; i < steps; ++i) {
 }
 
 const counters = box2d.b2World_GetCounters(sample.m_worldId);
-const summary = `${counters.bodyCount} bodies, ${counters.jointCount} joints, ${counters.contactCount} contacts`;
+const summary = `${counters.bodyCount} bodies, ${counters.jointCount} joints, ${counters.contactCount} contacts`
+	+ (counters.particleCount > 0 ? `, ${counters.particleCount} particles (${debugDraw.drawnParticleCount} drawn)` : '');
 counters.delete();
 sample.Destroy();
 console.log(`SMOKE_OK ${summary}`);

@@ -39,7 +39,8 @@ export type DebugDrawFlag =
     | 'drawContactNormals'
     | 'drawContactForces'
     | 'drawFrictionForces'
-    | 'drawIslands';
+    | 'drawIslands'
+    | 'drawParticles';
 
 export default class DebugDrawRenderer {
     Module: any;
@@ -58,12 +59,18 @@ export default class DebugDrawRenderer {
     debugDrawCommandBuffer: any;
     colorCache: Record<number, Record<number, string>>;
     debugMemory: boolean;
+    /** number of particles drawn in the last frame */
+    drawnParticleCount: number;
 
     constructor(Module: any, context: CanvasRenderingContext2D, options?: DebugDrawOptions);
     initializeColorCache(alpha?: number): Record<number, string>;
     prepareCanvas(relative?: boolean): void;
     restoreCanvas(): void;
     processCommands(ptr: number, size: number, stride: number): void;
+    /** Draws the particles of the last b2World_Draw (one fill per color bucket). */
+    processParticles(): void;
+    /** Draws particles [start, start + count) of the frame's particle position and color views. */
+    drawParticles(positions: Float32Array, colors: Uint8Array, start: number, count: number, radius: number): void;
     drawPolygon(cmd: any): void;
     drawSolidPolygon(cmd: any): void;
     drawCircle(cmd: any): void;

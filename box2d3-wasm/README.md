@@ -78,6 +78,60 @@ In the double precision build, world positions must be `b2Pos` objects (and worl
 
 The debug draw command buffer emits positions relative to an origin you set with `SetOrigin(x, y)` (the demo renderer uses the camera center), so drawing stays precise far from the world origin.
 
+### Particles (LiquidFun)
+
+The Box2D fork adds a particle system for fluids, soft bodies and powders: a re-imagining of Google's [LiquidFun](https://google.github.io/liquidfun/) for Box2D v3 (see `box2d/include/box2d/particle.h` and `box2d/docs/particles_design.md`). The API follows Box2D's conventions: `b2CreateParticleSystem`, `b2ParticleSystem_*`, `b2CreateParticleGroup`, `b2ParticleGroup_*`, definitions from `b2Default*Def()`. There is also a class API (`world.CreateParticleSystem(def)`, `system.CreateParticleGroup(def)`). See the particle samples ([demo/samples/categories/particles](../demo/samples/categories/particles)) and [integration-test/index.mjs](integration-test/index.mjs).
+
+```js
+const { b2ParticleFlag, b2ParticleGroupFlag } = box2d;
+
+const systemDef = box2d.b2DefaultParticleSystemDef();
+systemDef.radius = 0.04;
+const systemId = box2d.b2CreateParticleSystem(worldId, systemDef);
+systemDef.delete();
+
+const groupDef = box2d.b2DefaultParticleGroupDef();
+const box = box2d.b2MakeBox(0.75, 1.25);
+const proxy = box2d.b2MakePolygonProxy(box); // or b2MakeProxy(center, 1, radius) for a circle
+groupDef.shape = proxy;
+groupDef.position.Set(-1.2, 1.3);
+groupDef.flags = b2ParticleFlag.b2_waterParticle; // flags are plain numbers: combine them with |
+groupDef.color.Set(40, 120, 255, 255);
+const groupId = box2d.b2CreateParticleGroup(systemId, groupDef);
+groupDef.delete();
+proxy.delete();
+box.delete();
+
+// every frame
+box2d.b2World_Step(worldId, 1 / 60, 4);
+const positions = box2d.b2ParticleSystem_GetPositions(systemId); // Float32Array [x0, y0, x1, y1, ...]
+const colors = box2d.b2ParticleSystem_GetColors(systemId);       // Uint8Array [r0, g0, b0, a0, ...]
+gl.bufferSubData(gl.ARRAY_BUFFER, 0, positions);                 // no copy on the JS side
+```
+
+`b2ParticleGroupDef.shape` is the convex region to fill (one point with a radius is a circle, two points with a radius a capsule, three or more points a polygon; `b2ShapeProxy_SetPoints(proxy, points)` sets the points from JS). `groupDef.SetPositions(points)` adds particles at explicit positions, from an array of `{x, y}` or a `Float32Array` of interleaved x, y (the points are copied into the definition).
+
+**Buffer views are zero copy.** `b2ParticleSystem_GetPositions`, `GetVelocities`, `GetMutablePositions`, `GetMutableVelocities` (`Float32Array`, 2 numbers per particle), `GetColors` (`Uint8Array`, 4 per particle), `GetFlags` and `GetParticleUserData` (`Uint32Array`), `GetWeights` (`Float32Array`), `GetGroupIndices`, `GetExpirationTimes` and `GetIndicesByExpirationTime` (`Int32Array`) return typed arrays that alias wasm memory, sized to the particle count. Reading them costs nothing, and writing to the mutable ones (and to colors and user data) changes the simulation directly. They come with rules:
+
+- **Fetch the views again every frame.** A view is invalidated by `b2World_Step` (particles are re-sorted spatially every step, so the same index refers to a different particle and the buffers may be reallocated), by creating or destroying particles or groups, and by wasm heap growth.
+- **Heap growth.** Any allocation inside the module can grow the heap. When memory is not shared (the `compat` build), growth detaches the old `ArrayBuffer`: old views become empty (`length` 0). In the threaded `deluxe` build memory is a `SharedArrayBuffer`: old views keep their length but stay on the old, smaller buffer object, so they no longer track the module's memory. Embind creates every view over the current buffer (it refreshes the heap views first, as the rest of the bindings do), so a freshly fetched view is always valid.
+- **Shared memory.** In `deluxe` the views are backed by a `SharedArrayBuffer`. Web APIs that do not accept shared memory reject them (in Chromium: `TextDecoder.decode`, the `ImageData` constructor and `Blob`): copy with `view.slice()` first, which returns a non-shared copy that also survives the next step. WebGL `bufferData`/`bufferSubData` (WebGL 1 and 2) accept the shared views directly.
+- `GetMutablePositions`/`GetMutableVelocities` invalidate the cached group aggregates (and the query index for positions), so use `GetPositions`/`GetVelocities` for reading.
+
+**Contacts, pairs and triads** are returned as `Int32Array` views with a fixed number of 32 bit words per element (`B2_PARTICLE_CONTACT_WORDS` = 6: `indexA, indexB, flags, weight, normal.x, normal.y`; `B2_PARTICLE_BODY_CONTACT_WORDS` = 7: `particleIndex, shapeId.index1, shapeId.world0 | shapeId.generation << 16, weight, normal.x, normal.y, mass`; `B2_PARTICLE_PAIR_WORDS` = 5; `B2_PARTICLE_TRIAD_WORDS` = 15, see the TypeScript declarations). Read the float fields through `new Float32Array(view.buffer, view.byteOffset, view.length)`. `b2ParticleSystem_GetContact(systemId, i)` (and `GetBodyContact`, `GetPair`, `GetTriad`) return a plain object copy of one element.
+
+**Particle identity.** Particle indices are only valid until the next step or particle creation/destruction. Destroyed particles stay in the buffers, flagged `b2_zombieParticle`, until the next step removes them. To follow a particle, use a handle (`b2ParticleSystem_GetParticleHandle(systemId, index)`, then `b2ParticleSystem_GetParticleIndex(systemId, handle)` after each step; it returns -1 once the particle is gone; release it with `b2ParticleSystem_ReleaseParticleHandle`) or per particle user data (`b2ParticleDef.userData` or the `GetParticleUserData` view), which travels with the particle through the re-sorting. Group ids (`b2ParticleGroupId`) are stable.
+
+**No callbacks during the step.** LiquidFun's contact listener and filter callbacks for particles and its destruction listener are not ported. Read the contact arrays (`b2ParticleSystem_GetContacts`, `GetBodyContacts`) after `b2World_Step` instead. Queries (`b2ParticleSystem_OverlapAABB`, `OverlapShape`, `CastRay`) take JS callbacks that run synchronously, like `b2World_OverlapAABB`: `(particleIndex) => boolean` and `(particleIndex, point, normal, fraction) => number` (with plain `{x, y}` objects).
+
+**Lifetimes and limits.** `b2ParticleDef.lifetime` and `b2ParticleGroupDef.lifetime` give particles a finite lifetime. `b2ParticleSystemDef.maxCount` with `destroyByAge` keeps the newest particles. As in LiquidFun, the maximum count limits the particle buffer capacity, so set it in the definition (or before creating particles) rather than lowering it later.
+
+**Threads.** The particle step runs in Box2D's task system (`b2_taskParticles`) and is deterministic: `b2CreateThreadedWorld` with a `TaskSystem`, a single threaded world, the pull model (`b2World_BeginStep`) and the `compat` build give bit identical particles. Particle coordinates are floats relative to `b2ParticleSystemDef.origin`, a `b2Pos`, so particles work far from the origin with the double precision build. `b2Profile.particles` and `b2Counters.particleCount` report the particle step.
+
+**Ownership.** Like `Body`, the class API's `ParticleSystem` and `ParticleGroup` objects destroy their Box2D object when you `.delete()` them, unless Box2D already destroyed it (destroying the world destroys its systems; `b2JoinParticleGroups` destroys the second group; an empty group is destroyed unless it has `b2_particleGroupCanBeEmpty`). Methods that return other systems or groups return ids, for use with the C style functions.
+
+**Debug draw.** `b2World_Draw` draws particles when `b2DebugDraw.drawParticles` is set (the default). The `DebugDrawCommandBuffer` collects the visible particles of all systems in one call per system: `GetParticleBatchCount()`, `GetParticleBatch(i)` (`{start, count, radius, hasColors}`), and the zero copy views `GetParticlePositions()` (relative to `SetOrigin`) and `GetParticleColors()`, valid until the next draw or `ClearCommands()`. `demo/utils/debugDraw.mjs` renders them on a 2D canvas with one fill per color bucket.
+
 ## Build from Source Pre-Requisites
 
 Install [Node.js and npm][].
@@ -125,7 +179,7 @@ Then update this repository's submodule pin to that published commit.
 
 ### Box2D fork
 
-The `box2d` submodule pins the `wasm-main` branch of the Birch-san fork: upstream `erincatto/box2d:main` (`1b7aa84`, Box2D v3.3 development) with two fixes on top. Both build scripts use this checkout directly. The fixes (previously on [`codex/box2d-v3.2-wasm-fixes`](https://github.com/Birch-san/box2d/tree/codex/box2d-v3.2-wasm-fixes)) are:
+The `box2d` submodule pins the `liquidfun` branch of the Birch-san fork: the `wasm-main` branch (upstream `erincatto/box2d:main` `1b7aa84`, Box2D v3.3 development, with two fixes) plus the particle system (`src/particle_*.c`, `include/box2d/particle.h`). Both build scripts use this checkout directly; Box2D's own `src/CMakeLists.txt` lists the particle sources, so the cmake wrapper picks them up. The `box2cpp` submodule pins its `liquidfun` branch, whose generator wraps the particle API. The fixes (previously on [`codex/box2d-v3.2-wasm-fixes`](https://github.com/Birch-san/box2d/tree/codex/box2d-v3.2-wasm-fixes)) are:
 
 - Mover and pogo joint torque/separation queries no longer assert (for example when drawing joint extras).
 - `b2World_CollideMover` reports collision points in the query frame and on the rounded shape surface.
@@ -172,8 +226,8 @@ Regardless of whether you use threading: you may need web server customizations 
 ## Run Tests
 
 ```bash
-node integration-test/index.mjs
-node integration-test/double.mjs
+node integration-test/index.mjs   # needs the deluxe and compat builds (the particle tests run on both)
+node integration-test/double.mjs  # needs the double precision builds
 ```
 
 ## Release

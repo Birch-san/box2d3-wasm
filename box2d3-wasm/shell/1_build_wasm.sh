@@ -159,6 +159,7 @@ em++ -lembind \
 "$CSRC_DIR/glue.cpp" \
 "$CSRC_DIR/threading.cpp" \
 "$CSRC_DIR/debugDraw.cpp" \
+"$CSRC_DIR/particles.cpp" \
 "$ENKITS_DIR/src/TaskScheduler.cpp" \
 "$CMAKEBUILD_DIR/box2d/src/$LIBARCHIVE" \
 -I "$BOX2D_DIR/include" \
@@ -188,7 +189,7 @@ case "$FLAVOUR" in
     "$ES_PRECURSOR" > "$ES_FILE"
     ;;
 esac
-awk -f "$DIR/modify_emscripten_dts.awk" -v template="$BUILD_DIR/Box2D.template.d.ts" "$ES_TSD_PRECURSOR" > "$ES_TSD"
+awk -f "$DIR/modify_emscripten_dts.awk" -v template="$BUILD_DIR/Box2D.template.d.ts" -v docs="$BUILD_DIR/Box2D.docs.template.txt" "$ES_TSD_PRECURSOR" > "$ES_TSD"
 
 { set +x; } 2>/dev/null
 >&2 echo -e "${Green}Successfully built $ES_DIR/$BASENAME.{js,wasm}${NC}\n"
