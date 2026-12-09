@@ -270,6 +270,173 @@ const subStepCount = 4;
 })();
 
 
+// Box2D v3.3 (main) features: fixed rotation, motion lock joint, buoyancy, chain builder, pull model
+(() => {
+  const worldDef = box2d.b2DefaultWorldDef();
+  worldDef.userData = 42;
+  const worldId = box2d.b2CreateWorld(worldDef);
+  assert.equal(box2d.b2World_GetUserData(worldId), 42);
+  const groundId = box2d.b2CreateBody(worldId, box2d.b2DefaultBodyDef());
+  box2d.b2CreatePolygonShape(groundId, box2d.b2DefaultShapeDef(), box2d.b2MakeOffsetBox(20, 1, new box2d.b2Vec2(0, -1), box2d.b2Rot_identity));
+
+  const makeBox = (x, y, fixedRotation) => {
+    const bd = box2d.b2DefaultBodyDef();
+    bd.type = box2d.b2BodyType.b2_dynamicBody;
+    bd.position = new box2d.b2Vec2(x, y);
+    bd.fixedRotation = fixedRotation;
+    bd.angularVelocity = 5;
+    const bodyId = box2d.b2CreateBody(worldId, bd);
+    box2d.b2CreatePolygonShape(bodyId, box2d.b2DefaultShapeDef(), box2d.b2MakeBox(0.5, 0.5));
+    return bodyId;
+  };
+
+  // fixedRotation replaces motionLocks.angularZ on bodies
+  const fixedId = makeBox(-10, 5, true);
+  const spinningId = makeBox(-5, 5, false);
+  assert(box2d.b2Body_IsFixedRotation(fixedId));
+  assert(!box2d.b2Body_IsFixedRotation(spinningId));
+
+  // the motion lock joint replaces the linear motion locks
+  const lockedId = makeBox(5, 5, false);
+  const lockDef = box2d.b2DefaultMotionLockJointDef();
+  lockDef.base.bodyIdA = groundId;
+  lockDef.base.bodyIdB = lockedId;
+  lockDef.base.localFrameA.p = new box2d.b2Vec2(5, 5);
+  lockDef.lockLinearX = true;
+  const lockJointId = box2d.b2CreateMotionLockJoint(worldId, lockDef);
+  assert.equal(box2d.b2Joint_GetType(lockJointId), box2d.b2JointType.b2_motionLockJoint);
+  assert(box2d.b2MotionLockJoint_IsLinearLockEnabled(lockJointId, 0));
+  assert(!box2d.b2MotionLockJoint_IsLinearLockEnabled(lockJointId, 1));
+  box2d.b2MotionLockJoint_EnableLinearLock(lockJointId, 1, true);
+  assert(box2d.b2MotionLockJoint_IsLinearLockEnabled(lockJointId, 1));
+  box2d.b2MotionLockJoint_EnableLinearLock(lockJointId, 1, false);
+
+  // revolute joint spring torque limit
+  const revoluteDef = box2d.b2DefaultRevoluteJointDef();
+  assert.equal(typeof revoluteDef.maxSpringTorque, 'number');
+  revoluteDef.base.bodyIdA = groundId;
+  revoluteDef.base.bodyIdB = spinningId;
+  revoluteDef.maxSpringTorque = 7;
+  const revoluteId = box2d.b2CreateRevoluteJoint(worldId, revoluteDef);
+  assert.equal(box2d.b2RevoluteJoint_GetMaxSpringTorque(revoluteId), 7);
+  box2d.b2RevoluteJoint_SetMaxSpringTorque(revoluteId, 3);
+  assert.equal(box2d.b2RevoluteJoint_GetMaxSpringTorque(revoluteId), 3);
+  box2d.b2DestroyJoint(revoluteId);
+
+  // buoyancy: a light box held under water floats up, an identical dry box falls
+  const waterBoxId = makeBox(10, -0.5, true);
+  const dryBoxId = makeBox(15, -0.5, true);
+  box2d.b2Body_SetGravityScale(waterBoxId, 1);
+  const waterShapeId = box2d.b2Body_GetShapes(waterBoxId, 1)[0];
+  const waterNormal = new box2d.b2Vec2(0, 1);
+  const waterPosition = new box2d.b2Pos(0, 3);
+  const current = new box2d.b2Vec2(0, 0);
+  for (let i = 0; i < 60; ++i) {
+    box2d.b2World_Step(worldId, timeStep, subStepCount);
+    box2d.b2Shape_ApplyBuoyancy(waterShapeId, waterNormal, waterPosition, 3, current, 0.5, 0.5, true);
+    box2d.b2Body_ApplyLinearImpulseToCenter(lockedId, new box2d.b2Vec2(0.5, 0), true);
+  }
+  assert(Math.abs(box2d.b2Rot_GetAngle(box2d.b2Body_GetRotation(fixedId))) < 1e-6, 'fixed rotation body rotated');
+  assert(Math.abs(box2d.b2Rot_GetAngle(box2d.b2Body_GetRotation(spinningId))) > 1e-3, 'free body did not rotate');
+  assert(Math.abs(box2d.b2Body_GetPosition(lockedId).x - 5) < 0.05, `locked body moved in x: ${box2d.b2Body_GetPosition(lockedId).x}`);
+  assert(box2d.b2Body_GetPosition(lockedId).y < 1.0, 'locked body should still fall in y');
+  const wetY = box2d.b2Body_GetPosition(waterBoxId).y;
+  const dryY = box2d.b2Body_GetPosition(dryBoxId).y;
+  assert(wetY > 1.0 && wetY > dryY + 1.0, `buoyancy: wet ${wetY} dry ${dryY}`);
+  box2d.b2Body_SetFixedRotation(fixedId, false);
+  assert(!box2d.b2Body_IsFixedRotation(fixedId));
+
+  // the C++ interface exposes the same features
+  const world = new box2d.World(new box2d.b2WorldDef(box2d.b2DefaultWorldDef()));
+  const bd = box2d.b2DefaultBodyDef();
+  bd.type = box2d.b2BodyType.b2_dynamicBody;
+  const body = world.CreateBody(bd);
+  body.SetFixedRotation(true);
+  assert(body.IsFixedRotation());
+  const shape = body.CreatePolygonShape(box2d.b2DefaultShapeDef(), box2d.b2MakeBox(0.5, 0.5));
+  world.Step(timeStep, subStepCount);
+  shape.ApplyBuoyancy(waterNormal, new box2d.b2Pos(0, 10), 2, current, 0, 0, true);
+  world.Destroy();
+
+  // chain builder: two touching boxes merge into one loop
+  const chainResult = box2d.b2ComputeChains([
+    box2d.b2MakeOffsetBox(1, 1, new box2d.b2Vec2(-1, 3), box2d.b2Rot_identity),
+    box2d.b2MakeOffsetBox(1, 1, new box2d.b2Vec2(1, 3), box2d.b2Rot_identity),
+  ], 0.01);
+  assert.equal(chainResult.status, box2d.b2ChainStatus.b2_chainStatusSuccess);
+  assert.equal(chainResult.chains.length, 1);
+  assert(chainResult.chains[0].length >= 4, `chain points ${chainResult.chains[0].length}`);
+  const xs = chainResult.chains[0].map(p => p.x);
+  assert(Math.abs(Math.min(...xs) + 2) < 1e-5 && Math.abs(Math.max(...xs) - 2) < 1e-5);
+  const chainDef = box2d.b2DefaultChainDef();
+  chainDef.SetPoints(chainResult.chains[0]);
+  chainDef.isLoop = true;
+  chainDef.userData = 7;
+  const chainId = box2d.b2CreateChain(groundId, chainDef);
+  assert(box2d.b2Chain_GetSegmentCount(chainId) >= 4);
+  assert.equal(box2d.b2ComputeChains([], 0.01).chains.length, 0);
+
+  // misc additions
+  const filter = box2d.b2DefaultFilter();
+  assert(box2d.b2ShouldFiltersCollide(filter, filter));
+  const hull = box2d.b2ComputeHull([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }]);
+  assert(box2d.b2ValidateHull(hull));
+  const xf = new box2d.b2Transform();
+  xf.p = new box2d.b2Vec2(0.9, 0);
+  xf.q = box2d.b2Rot_identity;
+  const manifold = box2d.b2CollidePolygons(box2d.b2MakeBox(0.5, 0.5), box2d.b2MakeBox(0.5, 0.5), xf);
+  assert.equal(manifold.pointCount, 2);
+  assert(manifold.GetPoint(0).separation < 0);
+
+  box2d.b2DestroyWorld(worldId);
+  console.log('👍 v3.3 features: fixed rotation, motion lock joint, buoyancy, chain builder, misc');
+})();
+
+
+// Pull model stepping gives the same result as b2World_Step
+(() => {
+  const build = () => {
+    const worldId = box2d.b2CreateWorld(box2d.b2DefaultWorldDef());
+    box2d.b2CreatePolygonShape(box2d.b2CreateBody(worldId, box2d.b2DefaultBodyDef()), box2d.b2DefaultShapeDef(), box2d.b2MakeBox(20, 1));
+    for (let i = 0; i < 20; ++i) {
+      const bd = box2d.b2DefaultBodyDef();
+      bd.type = box2d.b2BodyType.b2_dynamicBody;
+      bd.position = new box2d.b2Vec2(-5 + (i % 10), 2 + Math.floor(i / 10));
+      box2d.b2CreatePolygonShape(box2d.b2CreateBody(worldId, bd), box2d.b2DefaultShapeDef(), box2d.b2MakeBox(0.4, 0.4));
+    }
+    return worldId;
+  };
+  const pushWorld = build();
+  const pullWorld = build();
+  const taskTypes = new Set();
+  for (let step = 0; step < 60; ++step) {
+    box2d.b2World_Step(pushWorld, timeStep, subStepCount);
+    for (let batch = box2d.b2World_BeginStep(pullWorld, timeStep, subStepCount); batch.count > 0; batch = box2d.b2World_ContinueStep(pullWorld)) {
+      for (let i = 0; i < batch.count; ++i) {
+        taskTypes.add(batch.GetTaskType(i).value);
+        batch.RunTask(i);
+      }
+      batch.delete();
+    }
+  }
+  assert.equal(box2d.b2World_GetStateHash(pullWorld), box2d.b2World_GetStateHash(pushWorld));
+  const counters = box2d.b2World_GetCounters(pullWorld);
+  assert(counters.taskCount > 0);
+  assert.equal(counters.enqueueCount, 0);
+  assert(taskTypes.has(box2d.b2TaskType.b2_taskSolver.value));
+  box2d.b2DestroyWorld(pushWorld);
+  box2d.b2DestroyWorld(pullWorld);
+
+  // the C++ interface
+  const world = new box2d.World(new box2d.b2WorldDef(box2d.b2DefaultWorldDef()));
+  for (let batch = world.BeginStep(timeStep, subStepCount); batch.count > 0; batch = world.ContinueStep()) {
+    batch.RunAll();
+  }
+  world.Destroy();
+  console.log(`👍 pull model: identical state hash, ${counters.taskCount} tasks per step`);
+})();
+
+
 // Threading via the enkiTS task system
 (() => {
   const taskSystem = new box2d.TaskSystem(3);

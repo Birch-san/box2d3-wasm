@@ -227,6 +227,9 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("enableContinuous", &b2WorldDef::enableContinuous)
         .property("workerCount", &b2WorldDef::workerCount)
         // we do not assign threading callbacks here, we leave this in the C++ code
+        .property("userData",
+            +[](const b2WorldDef& self) { return userDataToNumber(self.userData); },
+            +[](b2WorldDef& self, double value) { self.userData = numberToUserData(value); })
         .property("capacity", &b2WorldDef::capacity, return_value_policy::reference())
         .property("internalValue", &b2WorldDef::internalValue)
         ;
@@ -367,6 +370,82 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("pointCount", &b2Manifold::pointCount)
         ;
 
+    class_<b2LocalManifoldPoint>("b2LocalManifoldPoint")
+        .constructor()
+        .property("point", &b2LocalManifoldPoint::point, return_value_policy::reference())
+        .property("separation", &b2LocalManifoldPoint::separation)
+        .property("id", &b2LocalManifoldPoint::id)
+        ;
+
+    class_<b2LocalManifold>("b2LocalManifold")
+        .constructor()
+        .function("GetPoint", +[](const b2LocalManifold& self, int index) -> b2LocalManifoldPoint {
+            if (index < 0 || index >= 2) return b2LocalManifoldPoint{};
+            return self.points[index];
+        })
+        .property("normal", &b2LocalManifold::normal, return_value_policy::reference())
+        .property("pointCount", &b2LocalManifold::pointCount)
+        ;
+
+    // Shapes are in their own local frames, xf is the transform of shape B in shape A's frame.
+    // The manifold is returned in frame A.
+    function("b2CollideCircles", &b2CollideCircles, allow_raw_pointers());
+    function("b2CollideCapsuleAndCircle", &b2CollideCapsuleAndCircle, allow_raw_pointers());
+    function("b2CollideSegmentAndCircle", &b2CollideSegmentAndCircle, allow_raw_pointers());
+    function("b2CollidePolygonAndCircle", &b2CollidePolygonAndCircle, allow_raw_pointers());
+    function("b2CollideCapsules", &b2CollideCapsules, allow_raw_pointers());
+    function("b2CollideSegmentAndCapsule", &b2CollideSegmentAndCapsule, allow_raw_pointers());
+    function("b2CollidePolygonAndCapsule", &b2CollidePolygonAndCapsule, allow_raw_pointers());
+    function("b2CollidePolygons", &b2CollidePolygons, allow_raw_pointers());
+    function("b2CollideSegmentAndPolygon", &b2CollideSegmentAndPolygon, allow_raw_pointers());
+    function("b2CollideChainSegmentAndCircle", &b2CollideChainSegmentAndCircle, allow_raw_pointers());
+    // The cache may be null.
+    function("b2CollideChainSegmentAndCapsule", +[](const b2ChainSegment& segmentA, const b2Capsule& capsuleB, b2Transform xf, b2SimplexCache* cache) -> b2LocalManifold {
+        b2SimplexCache localCache = {};
+        return b2CollideChainSegmentAndCapsule(&segmentA, &capsuleB, xf, cache != nullptr ? cache : &localCache);
+    }, allow_raw_pointers());
+    function("b2CollideChainSegmentAndPolygon", +[](const b2ChainSegment& segmentA, const b2Polygon& polygonB, b2Transform xf, b2SimplexCache* cache) -> b2LocalManifold {
+        b2SimplexCache localCache = {};
+        return b2CollideChainSegmentAndPolygon(&segmentA, &polygonB, xf, cache != nullptr ? cache : &localCache);
+    }, allow_raw_pointers());
+
+    class_<b2Sweep>("b2Sweep")
+        .constructor()
+        .property("localCenter", &b2Sweep::localCenter, return_value_policy::reference())
+        .property("c1", &b2Sweep::c1, return_value_policy::reference())
+        .property("c2", &b2Sweep::c2, return_value_policy::reference())
+        .property("q1", &b2Sweep::q1, return_value_policy::reference())
+        .property("q2", &b2Sweep::q2, return_value_policy::reference())
+        ;
+
+    enum_<b2TOIState>("b2TOIState")
+        .value("b2_toiStateUnknown", b2_toiStateUnknown)
+        .value("b2_toiStateFailed", b2_toiStateFailed)
+        .value("b2_toiStateOverlapped", b2_toiStateOverlapped)
+        .value("b2_toiStateHit", b2_toiStateHit)
+        .value("b2_toiStateSeparated", b2_toiStateSeparated)
+        ;
+
+    class_<b2TOIInput>("b2TOIInput")
+        .constructor()
+        .property("proxyA", &b2TOIInput::proxyA, return_value_policy::reference())
+        .property("proxyB", &b2TOIInput::proxyB, return_value_policy::reference())
+        .property("sweepA", &b2TOIInput::sweepA, return_value_policy::reference())
+        .property("sweepB", &b2TOIInput::sweepB, return_value_policy::reference())
+        .property("maxFraction", &b2TOIInput::maxFraction)
+        ;
+
+    class_<b2TOIOutput>("b2TOIOutput")
+        .constructor()
+        .property("state", &b2TOIOutput::state)
+        .property("point", &b2TOIOutput::point, return_value_policy::reference())
+        .property("normal", &b2TOIOutput::normal, return_value_policy::reference())
+        .property("fraction", &b2TOIOutput::fraction)
+        ;
+
+    function("b2GetSweepTransform", &b2GetSweepTransform, allow_raw_pointers());
+    function("b2ComputeTimeOfImpact", &b2ComputeTimeOfImpact, allow_raw_pointers());
+
     class_<b2Counters>("b2Counters")
         .constructor()
         .property("bodyCount", &b2Counters::bodyCount)
@@ -379,6 +458,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("treeHeight", &b2Counters::treeHeight)
         .property("byteCount", &b2Counters::byteCount)
         .property("taskCount", &b2Counters::taskCount)
+        .property("enqueueCount", &b2Counters::enqueueCount)
         .property("awakeContactCount", &b2Counters::awakeContactCount)
         .property("recycledContactCount", &b2Counters::recycledContactCount)
         .function("GetColorCount", +[](const b2Counters& self, int index) -> int {
@@ -575,6 +655,50 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("hit", &b2RayResult::hit)
         ;
 
+    // ------------------------------------------------------------------------
+    // Pull model tasking (b2World_BeginStep / b2World_ContinueStep)
+    // ------------------------------------------------------------------------
+    enum_<b2TaskType>("b2TaskType")
+        .value("b2_taskPairs", b2_taskPairs)
+        .value("b2_taskCollide", b2_taskCollide)
+        .value("b2_taskTreeRebuild", b2_taskTreeRebuild)
+        .value("b2_taskIslandSplit", b2_taskIslandSplit)
+        .value("b2_taskSolver", b2_taskSolver)
+        .value("b2_taskFinalize", b2_taskFinalize)
+        .value("b2_taskContinuous", b2_taskContinuous)
+        .value("b2_taskSensors", b2_taskSensors)
+        .value("b2_taskTypeCount", b2_taskTypeCount)
+        ;
+
+    // A batch points into the world's step context and is only valid until the next
+    // b2World_ContinueStep. JS cannot hand tasks to other threads, so tasks run on the calling
+    // thread: run every task of a batch (RunTask or RunAll) before calling ContinueStep. A deferred
+    // task may be held back until a later batch reports joinCount > 0. The world stays locked until
+    // ContinueStep returns an empty batch (count == 0).
+    class_<b2TaskBatch>("b2TaskBatch")
+        .constructor()
+        .property("count", &b2TaskBatch::count)
+        .property("joinCount", &b2TaskBatch::joinCount)
+        .function("GetTaskType", +[](const b2TaskBatch& self, int index) -> b2TaskType {
+            if (index < 0 || index >= self.count) return b2_taskTypeCount;
+            return self.tasks[index].type;
+        })
+        .function("IsTaskDeferred", +[](const b2TaskBatch& self, int index) -> bool {
+            if (index < 0 || index >= self.count) return false;
+            return self.tasks[index].deferred;
+        })
+        .function("RunTask", +[](const b2TaskBatch& self, int index) {
+            if (index < 0 || index >= self.count) return;
+            const b2Task& task = self.tasks[index];
+            task.fcn(task.context);
+        })
+        .function("RunAll", +[](const b2TaskBatch& self) {
+            for (int i = 0; i < self.count; ++i) {
+                self.tasks[i].fcn(self.tasks[i].context);
+            }
+        })
+        ;
+
     class_<BasicWorldInterface<World, false>>("BasicWorldInterface");
     class_<MaybeConstWorldRef<false>>("WorldRef");
     class_<MaybeConstWorldRef<true>>("WorldConstRef");
@@ -584,6 +708,8 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .function("Destroy", &b2::World::Destroy)
         .function("IsValid", &b2::World::IsValid)
         .function("Step", &b2::World::Step)
+        .function("BeginStep", &b2::World::BeginStep)
+        .function("ContinueStep", &b2::World::ContinueStep)
         .function("SetGravity", &b2::World::SetGravity)
         .function("GetGravity", &b2::World::GetGravity)
         .function("GetAwakeBodyCount", &b2::World::GetAwakeBodyCount)
@@ -650,6 +776,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         ;
 
     function("b2DefaultFilter", &b2DefaultFilter);
+    function("b2ShouldFiltersCollide", &b2ShouldFiltersCollide);
 
     class_<b2Filter>("b2Filter")
         .constructor()
@@ -864,6 +991,9 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("pointCount", &b2ChainDef::pointCount)
         .property("internalValue", &b2ChainDef::internalValue)
         .property("enableSensorEvents", &b2ChainDef::enableSensorEvents)
+        .property("userData",
+            +[](const b2ChainDef& self) { return userDataToNumber(self.userData); },
+            +[](b2ChainDef& self, double value) { self.userData = numberToUserData(value); })
         .function("delete", +[](b2ChainDef* self) {
             if (self->points != nullptr) {
                 delete[] const_cast<b2Vec2*>(self->points);
@@ -990,6 +1120,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .function("GetSurfaceMaterial", &Shape::GetSurfaceMaterial)
         .function("SetSurfaceMaterial", &Shape::SetSurfaceMaterial)
         .function("ApplyWind", &Shape::ApplyWind)
+        .function("ApplyBuoyancy", &Shape::ApplyBuoyancy)
         .function("GetBody", select_overload<BodyRef()>(&Shape::GetBody))
         .function("GetParentChain", select_overload<ChainRef()>(&Shape::GetParentChain))
         .function("GetWorld", select_overload<WorldRef()>(&Shape::GetWorld))
@@ -1026,13 +1157,6 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .value("b2_bodyTypeCount", b2_bodyTypeCount)
         ;
 
-    class_<b2MotionLocks>("b2MotionLocks")
-        .constructor()
-        .property("linearX", &b2MotionLocks::linearX)
-        .property("linearY", &b2MotionLocks::linearY)
-        .property("angularZ", &b2MotionLocks::angularZ)
-    ;
-
     class_<b2BodyDef>("b2BodyDef")
         .constructor()
         .constructor<const b2BodyDef&>()
@@ -1056,7 +1180,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("allowFastRotation", &b2BodyDef::allowFastRotation)
         .property("enableContactRecycling", &b2BodyDef::enableContactRecycling)
         .property("internalValue", &b2BodyDef::internalValue)
-        .property("motionLocks", &b2BodyDef::motionLocks, return_value_policy::reference())
+        .property("fixedRotation", &b2BodyDef::fixedRotation)
         ;
 
     class_<BasicBodyInterface<Body, false>>("BasicBodyInterface");
@@ -1122,8 +1246,8 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .function("IsBullet", &Body::IsBullet)
         .function("EnableContactRecycling", &Body::EnableContactRecycling)
         .function("IsContactRecyclingEnabled", &Body::IsContactRecyclingEnabled)
-        .function("SetMotionLocks", &Body::SetMotionLocks)
-        .function("GetMotionLocks", &Body::GetMotionLocks)
+        .function("SetFixedRotation", &Body::SetFixedRotation)
+        .function("IsFixedRotation", &Body::IsFixedRotation)
         .function("ComputeBounds", &Body::ComputeBounds)
         .function("GetMinExtent", &Body::GetMinExtent)
         .function("GetMaxExtent", &Body::GetMaxExtent)
@@ -1188,6 +1312,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .value("b2_revoluteJoint", b2JointType::b2_revoluteJoint)
         .value("b2_weldJoint", b2JointType::b2_weldJoint)
         .value("b2_wheelJoint", b2JointType::b2_wheelJoint)
+        .value("b2_motionLockJoint", b2JointType::b2_motionLockJoint)
         ;
 
     class_<b2::MaybeConstBodyRef<false>>("BodyRef");
@@ -1260,6 +1385,8 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
     class_<b2::MaybeConstWeldJointRef<true>>("WeldJointConstRef");
     class_<b2::MaybeConstWheelJointRef<false>>("WheelJointRef");
     class_<b2::MaybeConstWheelJointRef<true>>("WheelJointConstRef");
+    class_<b2::MaybeConstMotionLockJointRef<false>>("MotionLockJointRef");
+    class_<b2::MaybeConstMotionLockJointRef<true>>("MotionLockJointConstRef");
 
     class_<BasicDistanceJointInterface<DistanceJoint, false>>("BasicDistanceJointInterface");
     class_<BasicMotorJointInterface<MotorJoint, false>>("BasicMotorJointInterface");
@@ -1269,6 +1396,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
     class_<BasicRevoluteJointInterface<RevoluteJoint, false>>("BasicRevoluteJointInterface");
     class_<BasicWeldJointInterface<WeldJoint, false>>("BasicWeldJointInterface");
     class_<BasicWheelJointInterface<WheelJoint, false>>("BasicWheelJointInterface");
+    class_<BasicMotionLockJointInterface<MotionLockJoint, false>>("BasicMotionLockJointInterface");
 
     value_object<b2JointId>("b2JointId")
         .field("index1", &b2JointId::index1)
@@ -1362,6 +1490,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("enableSpring", &b2RevoluteJointDef::enableSpring)
         .property("hertz", &b2RevoluteJointDef::hertz)
         .property("dampingRatio", &b2RevoluteJointDef::dampingRatio)
+        .property("maxSpringTorque", &b2RevoluteJointDef::maxSpringTorque)
         .property("enableLimit", &b2RevoluteJointDef::enableLimit)
         .property("lowerAngle", &b2RevoluteJointDef::lowerAngle)
         .property("upperAngle", &b2RevoluteJointDef::upperAngle)
@@ -1378,6 +1507,14 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("angularHertz", &b2WeldJointDef::angularHertz)
         .property("linearDampingRatio", &b2WeldJointDef::linearDampingRatio)
         .property("angularDampingRatio", &b2WeldJointDef::angularDampingRatio)
+    ;
+
+    class_<b2MotionLockJointDef>("b2MotionLockJointDef")
+        .constructor()
+        .constructor<const b2MotionLockJointDef&>()
+        .property("base", &b2MotionLockJointDef::base, return_value_policy::reference())
+        .property("lockLinearX", &b2MotionLockJointDef::lockLinearX)
+        .property("lockLinearY", &b2MotionLockJointDef::lockLinearY)
     ;
 
     class_<b2WheelJointDef>("b2WheelJointDef")
@@ -1514,6 +1651,8 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .function("GetSpringDampingRatio", &RevoluteJoint::GetSpringDampingRatio)
         .function("SetSpringHertz", &RevoluteJoint::SetSpringHertz)
         .function("GetSpringHertz", &RevoluteJoint::GetSpringHertz)
+        .function("SetMaxSpringTorque", &RevoluteJoint::SetMaxSpringTorque)
+        .function("GetMaxSpringTorque", &RevoluteJoint::GetMaxSpringTorque)
         .function("GetUpperLimit", &RevoluteJoint::GetUpperLimit);
 
     class_<WeldJoint, base<BasicWeldJointInterface<WeldJoint, false>>>("WeldJoint")
@@ -1526,6 +1665,12 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .function("GetLinearDampingRatio", &WeldJoint::GetLinearDampingRatio)
         .function("SetLinearHertz", &WeldJoint::SetLinearHertz)
         .function("GetLinearHertz", &WeldJoint::GetLinearHertz)
+    ;
+
+    class_<MotionLockJoint, base<BasicMotionLockJointInterface<MotionLockJoint, false>>>("MotionLockJoint")
+        .constructor<>()
+        .function("EnableLinearLock", &MotionLockJoint::EnableLinearLock)
+        .function("IsLinearLockEnabled", &MotionLockJoint::IsLinearLockEnabled)
     ;
 
     class_<WheelJoint, base<BasicWheelJointInterface<WheelJoint, false>>>("WheelJoint")
@@ -1721,6 +1866,10 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2CreateWorld", &b2CreateWorld, allow_raw_pointers());
     function("b2DestroyWorld", &b2DestroyWorld);
     function("b2World_Step", &b2World_Step);
+    // Pull model: see b2TaskBatch. Usage:
+    //   for (let batch = b2World_BeginStep(worldId, dt, subSteps); batch.count > 0; batch = b2World_ContinueStep(worldId)) batch.RunAll();
+    function("b2World_BeginStep", &b2World_BeginStep);
+    function("b2World_ContinueStep", &b2World_ContinueStep);
     function("b2World_Draw", &b2World_Draw, allow_raw_pointers());
     function("b2World_GetBounds", &b2World_GetBounds);
     function("b2World_GetBodyEvents", &b2World_GetBodyEvents);
@@ -1763,6 +1912,9 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2World_SetWorkerCount", &b2World_SetWorkerCount);
     function("b2World_GetWorkerCount", &b2World_GetWorkerCount);
     function("b2World_GetStateHash", &b2World_GetStateHash);
+    function("b2World_EnableSSE2Fallback", &b2World_EnableSSE2Fallback);
+    function("b2World_SetUserData", +[](b2WorldId worldId, double value) { b2World_SetUserData(worldId, numberToUserData(value)); });
+    function("b2World_GetUserData", +[](b2WorldId worldId) { return userDataToNumber(b2World_GetUserData(worldId)); });
 
     // Snapshots: the image is copied into a JS Uint8Array, so it stays valid after the world changes.
     function("b2World_GetSnapshot", +[](b2WorldId worldId) -> emscripten::val {
@@ -2057,6 +2209,7 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2Shape_ComputeMassData", &b2Shape_ComputeMassData);
     function("b2Shape_GetClosestPoint", &b2Shape_GetClosestPoint);
     function("b2Shape_ApplyWind", &b2Shape_ApplyWind);
+    function("b2Shape_ApplyBuoyancy", &b2Shape_ApplyBuoyancy);
 
     // ------------------------------------------------------------------------
     // b2Body
@@ -2123,8 +2276,8 @@ EMSCRIPTEN_BINDINGS(box2d) {
         const char* name = b2Body_GetName(bodyId);
         return name != nullptr ? std::string(name) : std::string();
     });
-    function("b2Body_SetMotionLocks", &b2Body_SetMotionLocks);
-    function("b2Body_GetMotionLocks", &b2Body_GetMotionLocks);
+    function("b2Body_SetFixedRotation", &b2Body_SetFixedRotation);
+    function("b2Body_IsFixedRotation", &b2Body_IsFixedRotation);
     function("b2Body_GetPointer", +[](b2BodyId bodyId) -> emscripten::val {
         return emscripten::val(bodyId.index1);
     });
@@ -2198,6 +2351,8 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2CreateWeldJoint", &b2CreateWeldJoint, allow_raw_pointers());
     function("b2DefaultWheelJointDef", &b2DefaultWheelJointDef);
     function("b2CreateWheelJoint", &b2CreateWheelJoint, allow_raw_pointers());
+    function("b2DefaultMotionLockJointDef", &b2DefaultMotionLockJointDef);
+    function("b2CreateMotionLockJoint", &b2CreateMotionLockJoint, allow_raw_pointers());
 
     function("b2Joint_IsValid", &b2Joint_IsValid);
     function("b2Joint_SetUserData", +[](b2JointId jointId, double value) { b2Joint_SetUserData(jointId, numberToUserData(value)); });
@@ -2349,6 +2504,8 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2RevoluteJoint_GetCurrentMotorTorque", &b2RevoluteJoint_GetCurrentMotorTorque);
     function("b2RevoluteJoint_SetMaxMotorTorque", &b2RevoluteJoint_SetMaxMotorTorque);
     function("b2RevoluteJoint_GetMaxMotorTorque", &b2RevoluteJoint_GetMaxMotorTorque);
+    function("b2RevoluteJoint_SetMaxSpringTorque", &b2RevoluteJoint_SetMaxSpringTorque);
+    function("b2RevoluteJoint_GetMaxSpringTorque", &b2RevoluteJoint_GetMaxSpringTorque);
 
     function("b2WeldJoint_SetLinearHertz", &b2WeldJoint_SetLinearHertz);
     function("b2WeldJoint_GetLinearHertz", &b2WeldJoint_GetLinearHertz);
@@ -2378,6 +2535,10 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2WheelJoint_GetMaxMotorTorque", &b2WheelJoint_GetMaxMotorTorque);
     function("b2WheelJoint_GetCurrentMotorTorque", &b2WheelJoint_GetCurrentMotorTorque);
 
+    // The axis is 0 for x and 1 for y.
+    function("b2MotionLockJoint_EnableLinearLock", &b2MotionLockJoint_EnableLinearLock);
+    function("b2MotionLockJoint_IsLinearLockEnabled", &b2MotionLockJoint_IsLinearLockEnabled);
+
     // ------------------------------------------------------------------------
     // b2Contact
     // ------------------------------------------------------------------------
@@ -2397,6 +2558,46 @@ EMSCRIPTEN_BINDINGS(box2d) {
         }
         return b2ComputeHull(points.data(), count);
     }));
+
+    function("b2ValidateHull", &b2ValidateHull, allow_raw_pointers());
+
+    enum_<b2ChainStatus>("b2ChainStatus")
+        .value("b2_chainStatusSuccess", b2_chainStatusSuccess)
+        .value("b2_chainStatusCornerTouch", b2_chainStatusCornerTouch)
+        .value("b2_chainStatusOverlap", b2_chainStatusOverlap)
+        ;
+
+    // Merge polygons into chain loops. Takes an array of b2Polygon and returns
+    // { status: b2ChainStatus, chains: [[{x, y}, ...], ...] }. The points can be passed straight to
+    // b2ChainDef.SetPoints (with isLoop = true). The native result is freed (b2FreeChains) for you.
+    function("b2ComputeChains", +[](const emscripten::val& polygonsArray, float weldTolerance) -> emscripten::val {
+        int count = polygonsArray["length"].as<int>();
+        std::vector<b2Polygon> polygons(count);
+        for (int i = 0; i < count; i++) {
+            polygons[i] = polygonsArray[i].as<b2Polygon>();
+        }
+
+        b2ChainResult chainResult = b2ComputeChains(polygons.data(), count, weldTolerance);
+
+        auto chains = emscripten::val::array();
+        for (int c = 0; c < chainResult.chainCount; c++) {
+            const b2ChainData& chain = chainResult.chains[c];
+            auto points = emscripten::val::array();
+            for (int i = 0; i < chain.count; i++) {
+                auto point = emscripten::val::object();
+                point.set("x", chain.points[i].x);
+                point.set("y", chain.points[i].y);
+                points.set(i, point);
+            }
+            chains.set(c, points);
+        }
+
+        auto result = emscripten::val::object();
+        result.set("status", chainResult.status);
+        result.set("chains", chains);
+        b2FreeChains(&chainResult);
+        return result;
+    });
 
     // Pack ids into a single value, handy as Map keys. These return BigInt (uint32 for worlds).
     function("b2StoreWorldId", &b2StoreWorldId);

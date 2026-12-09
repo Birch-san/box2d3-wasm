@@ -169,7 +169,7 @@ export class DynamicMover {
 		bodyDef.type = b2BodyType.b2_dynamicBody;
 		bodyDef.position.Set(def.position.x, def.position.y);
 		bodyDef.gravityScale = this.m_gravityScale;
-		bodyDef.motionLocks.angularZ = true;
+		bodyDef.fixedRotation = true;
 		bodyDef.enableSleep = false;
 		// note: bodyDef.name = "mover" is not bound
 

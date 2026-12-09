@@ -7,8 +7,11 @@
 #include <cstdint>
 #include <cassert>
 
-// Box2D v3.2 hands us whole tasks: each enqueued task must run exactly once, on one thread.
+// Box2D hands us whole tasks: each enqueued task must run exactly once, on one thread.
 // Box2D splits the work across workers itself, so the task set has a size of one.
+// Since v3.3, b2World_Step drives the pull-model task batches (b2World_BeginStep/ContinueStep)
+// through these legacy enqueue/finish callbacks: it runs the last task of each batch on the calling
+// thread, enqueues the others and then finishes (waits on) each one.
 class PhysicsTask : public enki::ITaskSet
 {
 public:
@@ -30,7 +33,8 @@ public:
 
 struct TaskSystem
 {
-    // Box2D never enqueues more than B2_MAX_TASKS tasks per world step.
+    // Box2D never enqueues more than B2_MAX_TASKS tasks per world step (it runs any further tasks
+    // inline). We additionally run tasks inline once our own slots are used up, until ClearTasks().
     static constexpr int MAX_TASKS = B2_MAX_TASKS;
 
     enki::TaskScheduler* taskScheduler = nullptr;

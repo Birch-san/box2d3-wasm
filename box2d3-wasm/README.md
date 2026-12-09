@@ -113,7 +113,7 @@ FLAVOUR=deluxe TARGET_TYPE=Debug ./shell/1_build_wasm.sh
 
 ### C++ wrapper (box2cpp)
 
-The C++ classes (`World`, `Body`, `Shape`, joints…) come from the [Birch-san/box2cpp fork](https://github.com/Birch-san/box2cpp). The `box2cpp` submodule pins the Box2D v3.2 wrapper, and the wasm build includes its committed header directly from `box2cpp/include`. Generator changes and generated C++ belong in that repository.
+The C++ classes (`World`, `Body`, `Shape`, joints…) come from the [Birch-san/box2cpp fork](https://github.com/Birch-san/box2cpp). The `box2cpp` submodule pins the wrapper generated for the pinned Box2D commit, and the wasm build includes its committed header directly from `box2cpp/include`. Generator changes and generated C++ belong in that repository.
 
 After updating Box2D, regenerate and commit the wrapper in `box2cpp` first (needs `gawk` and `perl`, e.g. `brew install gawk`). From this package's directory:
 
@@ -125,7 +125,7 @@ Then update this repository's submodule pin to that published commit.
 
 ### Box2D fork
 
-The `box2d` submodule pins [`codex/box2d-v3.2-wasm-fixes`](https://github.com/Birch-san/box2d/tree/codex/box2d-v3.2-wasm-fixes) in the Birch-san fork. Both build scripts use this checkout directly. The branch carries two fixes on top of upstream `erincatto/box2d:main`:
+The `box2d` submodule pins the `wasm-main` branch of the Birch-san fork: upstream `erincatto/box2d:main` (`1b7aa84`, Box2D v3.3 development) with two fixes on top. Both build scripts use this checkout directly. The fixes (previously on [`codex/box2d-v3.2-wasm-fixes`](https://github.com/Birch-san/box2d/tree/codex/box2d-v3.2-wasm-fixes)) are:
 
 - Mover and pogo joint torque/separation queries no longer assert (for example when drawing joint extras).
 - `b2World_CollideMover` reports collision points in the query frame and on the rounded shape surface.
@@ -196,6 +196,12 @@ done
 npm version minor
 npm publish
 ```
+
+## Upgrading to Box2D main (v3.3 development)
+
+- **Motion locks were removed.** `b2BodyDef.motionLocks`, `b2Body_SetMotionLocks` and `b2Body_GetMotionLocks` are gone. Use `b2BodyDef.fixedRotation`, `b2Body_SetFixedRotation` and `b2Body_IsFixedRotation` in place of `angularZ`. For `linearX`/`linearY`, create a motion lock joint (`b2DefaultMotionLockJointDef`, `lockLinearX`/`lockLinearY`, `b2CreateMotionLockJoint`, `b2MotionLockJoint_EnableLinearLock(jointId, axis, flag)`); its locks are relative to the joint frame in body A.
+- **New:** buoyancy (`b2Shape_ApplyBuoyancy`), a revolute joint spring torque limit (`b2RevoluteJointDef.maxSpringTorque`, `b2RevoluteJoint_SetMaxSpringTorque`), merging polygons into chain loops (`b2ComputeChains(polygons, weldTolerance)` returns `{ status, chains }`, where each chain is an array of `{x, y}` points ready for `b2ChainDef.SetPoints`), `b2ShouldFiltersCollide`, world user data (`b2WorldDef.userData`, `b2World_SetUserData`), chain user data, `b2Counters.enqueueCount`, the local manifold functions (`b2CollidePolygons` and friends) and time of impact (`b2ComputeTimeOfImpact`).
+- **Pull model stepping.** `b2World_BeginStep(worldId, timeStep, subStepCount)` and `b2World_ContinueStep(worldId)` (or `world.BeginStep`/`world.ContinueStep`) return a `b2TaskBatch`. JavaScript cannot hand the tasks to other threads, so run them on the calling thread (`batch.RunAll()` or `batch.RunTask(i)`) and continue until `batch.count` is 0. The world is locked until then. `b2CreateThreadedWorld` keeps using enkiTS through Box2D's enqueue/finish callbacks.
 
 ## Upgrading to Box2D v3.2
 

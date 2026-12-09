@@ -119,7 +119,7 @@ export default class GhostCulling extends Sample {
 			bodyDef.type = b2BodyType.b2_dynamicBody;
 			bodyDef.position.Set(-9.0, surfaceHeights[i] + 0.5);
 			bodyDef.linearVelocity.Set(this.m_speed, 0.0);
-			bodyDef.motionLocks.angularZ = true;
+			bodyDef.fixedRotation = true;
 
 			// Pre-solve must see a fresh manifold at every tile boundary.
 			bodyDef.enableContactRecycling = false;
