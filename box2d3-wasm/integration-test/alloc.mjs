@@ -5,9 +5,11 @@
 // included), the method the demos use in the browser. process.memoryUsage().heapUsed with --expose-gc
 // is not usable for this: young generation allocations are not reflected reliably (a loop allocating a
 // 28 byte object per iteration shows ~1 byte per iteration), and v8's total_allocated_bytes is updated
-// in large blocks. Every case is warmed up first, so the numbers are for optimized (hot) code: V8
-// keeps doubles unboxed when it inlines the embind invoker, while a handle, value object or typed array
-// returned to JS is always a new object.
+// in large blocks. Every case of the first table is warmed up first, so the numbers are for optimized
+// (hot) code: V8 keeps doubles unboxed when it inlines the embind invoker, while a handle, value object
+// or typed array returned to JS is always a new object. The second table measures barely warmed up
+// (baseline tier) code, where every fractional double argument is a new heap number: the ...XY
+// variants allocate there, the ...From variants (arguments read from wasm memory) do not.
 //
 // Asserts that every helper allocates less than 1 byte per call (sampling noise of the profiler's own
 // bookkeeping is ~0.1 byte per call).
@@ -149,6 +151,19 @@ for (const flavour of selected) {
   for (let i = 0; i < 5; ++i) b2.b2World_Step(worldId, 1 / 60, 4);
   const particleDef = b2.b2DefaultParticleDef();
   const offsetsPtr = b2._malloc(4 * b2.b2ParticleBufferSlot.slotCount);
+  // arguments of the ...From variants
+  const args = b2._malloc(8 * 32);
+  // [0]: a vector and a point, [2]: a ray (origin, translation), [16]: buoyancy (normal, surface point,
+  // density, current, drags, gravity)
+  views();
+  f64.set([0.25, -0.5, far + 1.25, 3.5, 0, -10], args >> 3);
+  f64.set([0, 1, far, 0.1, 1, 0, 0, 0.5, 0.5, 0, -10], (args >> 3) + 16);
+  const particleArgs = b2._malloc(8 * 8);
+  views();
+  f64.set([0.25, -0.5, 0, 0, 0, 0xff8040ff, 0], particleArgs >> 3);
+  const pogoValues = b2._malloc(8 * b2.B2_POGO_JOINT_FROM_VALUES);
+  views();
+  f64.set([0, 0, 1, 0, 0, -0.3, 1, 0, 0, 1, 5, 0.7, 0.5, 100, 100, 0, 0], pogoValues >> 3);
   const requestColors = b2.b2ParticleBufferFlag.requestColors;
   b2.b2World_EnableProfiling(worldId, false);
   views();
@@ -292,6 +307,51 @@ for (const flavour of selected) {
     ['b2Vec2 property setters (patched embind accessors)',
       null,
       () => { vec.x = r[0]; vec.y = r[1]; }],
+    ['(...From variants, arguments from memory) b2Body_ApplyForceToCenterFrom',
+      null,
+      () => b2.b2Body_ApplyForceToCenterFrom(bodyId, args, true)],
+    ['  b2Body_ApplyForceFrom + SetLinearVelocityFrom + SetAngularVelocityFrom',
+      null,
+      () => { b2.b2Body_ApplyForceFrom(bodyId, args, true); b2.b2Body_SetLinearVelocityFrom(bodyId, args); b2.b2Body_SetAngularVelocityFrom(bodyId, args); }],
+    ['  b2Body_GetWorldPointFrom (in place)',
+      null,
+      () => { b2.b2Body_GetWorldPointFrom(bodyId, args, out); r[4] = f64[o]; }],
+    ['  b2World_CastRayClosestFrom',
+      null,
+      () => { r[4] = b2.b2World_CastRayClosestFrom(worldId, args + 16, filter, out) ? f64[o] : 0; }],
+    ['  b2Shape_ApplyBuoyancyWithGravityFrom',
+      null,
+      () => b2.b2Shape_ApplyBuoyancyWithGravityFrom(shapeId, args + 128, true)],
+    ['  b2CreatePogoJointFrom + Destroy',
+      null,
+      () => {
+        b2.b2CreatePogoJointFrom(worldId, pogoDef, pogoValues, out);
+        jointId.index1 = f64[o] | 0; jointId.world0 = f64[o + 1] | 0; jointId.generation = f64[o + 2] | 0;
+        b2.b2DestroyJoint(jointId);
+      }],
+    ['  b2ParticleSystem_CreateParticleFrom',
+      null,
+      (i) => {
+        b2.b2ParticleSystem_DestroyParticle(systemId, b2.b2ParticleSystem_CreateParticleFrom(systemId, particleArgs));
+        if ((i & 1023) === 1023) b2.b2World_Step(worldId, 1 / 60, 1);
+      }],
+  ];
+
+  // Code that runs once per frame often stays in V8's baseline tiers, where every fractional double
+  // passed as an argument is a new heap number: the XY variants allocate there, the From variants do not.
+  const coldCases = [
+    ['b2Body_ApplyForceToCenterXY / ...From',
+      () => b2.b2Body_ApplyForceToCenterXY(bodyId, r[0], r[1], true),
+      () => b2.b2Body_ApplyForceToCenterFrom(bodyId, args, true)],
+    ['b2Body_ApplyForceXY / ...From',
+      () => b2.b2Body_ApplyForceXY(bodyId, r[0], r[1], r[2], r[3], true),
+      () => b2.b2Body_ApplyForceFrom(bodyId, args, true)],
+    ['b2World_CastRayClosestXY / ...From',
+      () => b2.b2World_CastRayClosestXY(worldId, r[2], r[3], r[0], r[1], filter, out),
+      () => b2.b2World_CastRayClosestFrom(worldId, args + 16, filter, out)],
+    ['b2Shape_ApplyBuoyancyWithGravityXY / ...From',
+      () => b2.b2Shape_ApplyBuoyancyWithGravityXY(shapeId, 0, 1, r[2], r[3], r[4], 0, 0, r[0], r[0], r[1], r[0], true),
+      () => b2.b2Shape_ApplyBuoyancyWithGravityFrom(shapeId, args + 128, true)],
   ];
 
   console.log(`\n${flavour}: bytes of JS garbage per call (hot code), allocating equivalent -> helper`);
@@ -302,6 +362,14 @@ for (const flavour of selected) {
     const ok = h < LIMIT;
     if (!ok) failures++;
     console.log(`${ok ? ' ' : '✗'} ${(allocating ? a.toFixed(1) : '-').padStart(8)} -> ${h.toFixed(2).padStart(5)}  ${name}`);
+  }
+  console.log(`${flavour}: the same in baseline (unoptimized) code, 50 calls of warm-up: XY -> From`);
+  for (const [name, xy, from] of coldCases) {
+    const x = await bytesPerCall(xy, 50, 2000);
+    const h = await bytesPerCall(from, 50, 2000);
+    const ok = h < LIMIT;
+    if (!ok) failures++;
+    console.log(`${ok ? ' ' : '✗'} ${x.toFixed(1).padStart(8)} -> ${h.toFixed(2).padStart(5)}  ${name}`);
   }
   b2.b2DestroyWorld(worldId);
 }

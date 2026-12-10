@@ -9,6 +9,11 @@
 //
 // Conventions
 // - "...XY": scalar arguments instead of b2Vec2 / b2Pos / b2Rot / b2Transform objects.
+// - "...From(..., inPtr)": the floating point arguments of the XY variant are read as float64 from
+//   inPtr (in the same order) instead of being passed. V8 passes a fractional double to a function as a
+//   heap number unless optimized code inlines the call; code that runs once per frame often stays in
+//   the baseline tiers, where every such argument allocates. Integers, booleans and ids are passed
+//   without allocation in every tier, so the From variants are garbage free everywhere.
 // - "...Into(..., outPtr)": results are written as float64 at outPtr (a multiple of 8), read them with a
 //   Float64Array over the heap at index outPtr >> 3. float64 keeps b2Pos exact in the double precision
 //   (large world) builds and represents integers (ids, counts) exactly.
@@ -36,6 +41,14 @@ alignas(16) double g_scratch[kScratchDoubles];
 
 inline double* outDoubles(uint32_t outPtr) {
     return reinterpret_cast<double*>(static_cast<uintptr_t>(outPtr));
+}
+
+inline const double* inDoubles(uint32_t inPtr) {
+    return reinterpret_cast<const double*>(static_cast<uintptr_t>(inPtr));
+}
+
+inline float f(double value) {
+    return static_cast<float>(value);
 }
 
 inline b2Pos makePos(double x, double y) {
@@ -640,5 +653,220 @@ EMSCRIPTEN_BINDINGS(hotpaths) {
     });
     function("b2ParticleGroup_ApplyLinearImpulseXY", +[](b2ParticleGroupId groupId, float x, float y) {
         b2ParticleGroup_ApplyLinearImpulse(groupId, makeVec(x, y));
+    });
+
+    // ------------------------------------------------------------------------
+    // ...From: the floating point arguments of the XY variants, read as float64 from inPtr
+    // ------------------------------------------------------------------------
+    // [x, y]
+    function("b2World_SetGravityFrom", +[](b2WorldId worldId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2World_SetGravity(worldId, makeVec(f(a[0]), f(a[1])));
+    });
+    // [originX, originY, translationX, translationY], results as b2World_CastRayClosestXY (outPtr may be inPtr)
+    function("b2World_CastRayClosestFrom", +[](b2WorldId worldId, uint32_t inPtr, const b2QueryFilter& filter, uint32_t outPtr) -> bool {
+        const double* a = inDoubles(inPtr);
+        b2RayResult result = b2World_CastRayClosest(worldId, makePos(a[0], a[1]), makeVec(f(a[2]), f(a[3])), filter);
+        if (!result.hit) return false;
+        double* out = outDoubles(outPtr);
+        out[0] = result.point.x;
+        out[1] = result.point.y;
+        out[2] = result.normal.x;
+        out[3] = result.normal.y;
+        out[4] = result.fraction;
+        writeId(out + 5, result.shapeId.index1, result.shapeId.world0, result.shapeId.generation);
+        out[8] = result.nodeVisits;
+        out[9] = result.leafVisits;
+        return true;
+    });
+    // point or vector [x, y] in, [x, y] out (outPtr may be inPtr)
+    function("b2Body_GetWorldPointFrom", +[](b2BodyId bodyId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Pos p = b2Body_GetWorldPoint(bodyId, makeVec(f(a[0]), f(a[1])));
+        double* out = outDoubles(outPtr);
+        out[0] = p.x;
+        out[1] = p.y;
+    });
+    function("b2Body_GetLocalPointFrom", +[](b2BodyId bodyId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Vec2 p = b2Body_GetLocalPoint(bodyId, makePos(a[0], a[1]));
+        double* out = outDoubles(outPtr);
+        out[0] = p.x;
+        out[1] = p.y;
+    });
+    function("b2Body_GetWorldVectorFrom", +[](b2BodyId bodyId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Vec2 v = b2Body_GetWorldVector(bodyId, makeVec(f(a[0]), f(a[1])));
+        double* out = outDoubles(outPtr);
+        out[0] = v.x;
+        out[1] = v.y;
+    });
+    function("b2Body_GetLocalVectorFrom", +[](b2BodyId bodyId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Vec2 v = b2Body_GetLocalVector(bodyId, makeVec(f(a[0]), f(a[1])));
+        double* out = outDoubles(outPtr);
+        out[0] = v.x;
+        out[1] = v.y;
+    });
+    function("b2Body_GetWorldPointVelocityFrom", +[](b2BodyId bodyId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Vec2 v = b2Body_GetWorldPointVelocity(bodyId, makePos(a[0], a[1]));
+        double* out = outDoubles(outPtr);
+        out[0] = v.x;
+        out[1] = v.y;
+    });
+    function("b2Body_GetLocalPointVelocityFrom", +[](b2BodyId bodyId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Vec2 v = b2Body_GetLocalPointVelocity(bodyId, makeVec(f(a[0]), f(a[1])));
+        double* out = outDoubles(outPtr);
+        out[0] = v.x;
+        out[1] = v.y;
+    });
+    // [vx, vy]
+    function("b2Body_SetLinearVelocityFrom", +[](b2BodyId bodyId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Body_SetLinearVelocity(bodyId, makeVec(f(a[0]), f(a[1])));
+    });
+    // [angular velocity]
+    function("b2Body_SetAngularVelocityFrom", +[](b2BodyId bodyId, uint32_t inPtr) {
+        b2Body_SetAngularVelocity(bodyId, f(inDoubles(inPtr)[0]));
+    });
+    // [x, y, cos, sin]
+    function("b2Body_SetTransformFrom", +[](b2BodyId bodyId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Body_SetTransform(bodyId, makePos(a[0], a[1]), makeRot(f(a[2]), f(a[3])));
+    });
+    // [x, y, cos, sin, timeStep]
+    function("b2Body_SetTargetTransformFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2WorldTransform target;
+        target.p = makePos(a[0], a[1]);
+        target.q = makeRot(f(a[2]), f(a[3]));
+        b2Body_SetTargetTransform(bodyId, target, f(a[4]), wake);
+    });
+    // [x, y, pointX, pointY]
+    function("b2Body_ApplyForceFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Body_ApplyForce(bodyId, makeVec(f(a[0]), f(a[1])), makePos(a[2], a[3]), wake);
+    });
+    function("b2Body_ApplyLinearImpulseFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Body_ApplyLinearImpulse(bodyId, makeVec(f(a[0]), f(a[1])), makePos(a[2], a[3]), wake);
+    });
+    // [x, y]
+    function("b2Body_ApplyForceToCenterFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Body_ApplyForceToCenter(bodyId, makeVec(f(a[0]), f(a[1])), wake);
+    });
+    function("b2Body_ApplyLinearImpulseToCenterFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Body_ApplyLinearImpulseToCenter(bodyId, makeVec(f(a[0]), f(a[1])), wake);
+    });
+    // [torque] / [impulse]
+    function("b2Body_ApplyTorqueFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        b2Body_ApplyTorque(bodyId, f(inDoubles(inPtr)[0]), wake);
+    });
+    function("b2Body_ApplyAngularImpulseFrom", +[](b2BodyId bodyId, uint32_t inPtr, bool wake) {
+        b2Body_ApplyAngularImpulse(bodyId, f(inDoubles(inPtr)[0]), wake);
+    });
+    // [windX, windY, drag, lift]
+    function("b2Shape_ApplyWindFrom", +[](b2ShapeId shapeId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Shape_ApplyWind(shapeId, makeVec(f(a[0]), f(a[1])), f(a[2]), f(a[3]), wake);
+    });
+    // [normalX, normalY, surfaceX, surfaceY, density, velocityX, velocityY, linearDrag, angularDrag]
+    function("b2Shape_ApplyBuoyancyFrom", +[](b2ShapeId shapeId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Shape_ApplyBuoyancy(shapeId, makeVec(f(a[0]), f(a[1])), makePos(a[2], a[3]), f(a[4]), makeVec(f(a[5]), f(a[6])),
+                              f(a[7]), f(a[8]), wake);
+    });
+    // [normalX, normalY, surfaceX, surfaceY, density, velocityX, velocityY, linearDrag, angularDrag, gravityX, gravityY]
+    function("b2Shape_ApplyBuoyancyWithGravityFrom", +[](b2ShapeId shapeId, uint32_t inPtr, bool wake) {
+        const double* a = inDoubles(inPtr);
+        b2Shape_ApplyBuoyancyWithGravity(shapeId, makeVec(f(a[0]), f(a[1])), makePos(a[2], a[3]), f(a[4]),
+                                         makeVec(f(a[5]), f(a[6])), f(a[7]), f(a[8]), makeVec(f(a[9]), f(a[10])), wake);
+    });
+    // [x, y, cos, sin]
+    function("b2Joint_SetLocalFrameAFrom", +[](b2JointId jointId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Joint_SetLocalFrameA(jointId, b2Transform{makeVec(f(a[0]), f(a[1])), makeRot(f(a[2]), f(a[3]))});
+    });
+    function("b2Joint_SetLocalFrameBFrom", +[](b2JointId jointId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Joint_SetLocalFrameB(jointId, b2Transform{makeVec(f(a[0]), f(a[1])), makeRot(f(a[2]), f(a[3]))});
+    });
+    // [x, y]
+    function("b2MoverJoint_SetLinearVelocityFrom", +[](b2JointId jointId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2MoverJoint_SetLinearVelocity(jointId, makeVec(f(a[0]), f(a[1])));
+    });
+    function("b2MoverJoint_SetMaxVelocityForceFrom", +[](b2JointId jointId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2MoverJoint_SetMaxVelocityForce(jointId, makeVec(f(a[0]), f(a[1])));
+    });
+    function("b2MotorJoint_SetLinearVelocityFrom", +[](b2JointId jointId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2MotorJoint_SetLinearVelocity(jointId, makeVec(f(a[0]), f(a[1])));
+    });
+    // A pogo joint from a definition whose varying members come from inPtr, for character controllers
+    // that rebuild the joint every step: [localFrameA x, y, cos, sin, localFrameB x, y, cos, sin,
+    // normal x, y, hertz, dampingRatio, restLength, maxTensionForce, maxCompressionForce, impulse,
+    // velocity] (B2_POGO_JOINT_FROM_VALUES). The bodies, flags and user data come from def, which is not
+    // modified. Writes the joint id [index1, world0, generation] at outPtr.
+    function("b2CreatePogoJointFrom", +[](b2WorldId worldId, const b2PogoJointDef& def, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2PogoJointDef d = def;
+        d.base.localFrameA = b2Transform{makeVec(f(a[0]), f(a[1])), makeRot(f(a[2]), f(a[3]))};
+        d.base.localFrameB = b2Transform{makeVec(f(a[4]), f(a[5])), makeRot(f(a[6]), f(a[7]))};
+        d.normal = makeVec(f(a[8]), f(a[9]));
+        d.hertz = f(a[10]);
+        d.dampingRatio = f(a[11]);
+        d.restLength = f(a[12]);
+        d.maxTensionForce = f(a[13]);
+        d.maxCompressionForce = f(a[14]);
+        d.impulse = f(a[15]);
+        d.velocity = f(a[16]);
+        b2JointId id = b2CreatePogoJoint(worldId, &d);
+        writeId(outDoubles(outPtr), id.index1, id.world0, id.generation);
+    });
+    constant("B2_POGO_JOINT_FROM_VALUES", 17);
+    // [x, y, vx, vy, flags, rgba, lifetime]: all the arguments of b2ParticleSystem_CreateParticleXY, the
+    // integers too (an rgba word with alpha >= 64 is not a small integer and would allocate as well)
+    function("b2ParticleSystem_CreateParticleFrom", +[](b2ParticleSystemId id, uint32_t inPtr) -> int {
+        const double* a = inDoubles(inPtr);
+        b2ParticleDef def = b2DefaultParticleDef();
+        uint32_t rgba = static_cast<uint32_t>(a[5]);
+        def.flags = static_cast<uint32_t>(a[4]);
+        def.position = makeVec(f(a[0]), f(a[1]));
+        def.velocity = makeVec(f(a[2]), f(a[3]));
+        def.color = b2ParticleColor{static_cast<uint8_t>(rgba), static_cast<uint8_t>(rgba >> 8),
+                                    static_cast<uint8_t>(rgba >> 16), static_cast<uint8_t>(rgba >> 24)};
+        def.lifetime = f(a[6]);
+        return b2ParticleSystem_CreateParticle(id, &def);
+    });
+    // [x, y]
+    function("b2ParticleSystem_ApplyForceFrom", +[](b2ParticleSystemId id, int index, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2ParticleSystem_ApplyForce(id, index, makeVec(f(a[0]), f(a[1])));
+    });
+    function("b2ParticleSystem_ApplyLinearImpulseFrom", +[](b2ParticleSystemId id, int index, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2ParticleSystem_ApplyLinearImpulse(id, index, makeVec(f(a[0]), f(a[1])));
+    });
+    function("b2ParticleGroup_ApplyForceFrom", +[](b2ParticleGroupId groupId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2ParticleGroup_ApplyForce(groupId, makeVec(f(a[0]), f(a[1])));
+    });
+    function("b2ParticleGroup_ApplyLinearImpulseFrom", +[](b2ParticleGroupId groupId, uint32_t inPtr) {
+        const double* a = inDoubles(inPtr);
+        b2ParticleGroup_ApplyLinearImpulse(groupId, makeVec(f(a[0]), f(a[1])));
+    });
+    // [x, y] in, [vx, vy] out (outPtr may be inPtr)
+    function("b2ParticleGroup_GetLinearVelocityFromPointFrom", +[](b2ParticleGroupId groupId, uint32_t inPtr, uint32_t outPtr) {
+        const double* a = inDoubles(inPtr);
+        b2Vec2 v = b2ParticleGroup_GetLinearVelocityFromPoint(groupId, makeVec(f(a[0]), f(a[1])));
+        double* out = outDoubles(outPtr);
+        out[0] = v.x;
+        out[1] = v.y;
     });
 }

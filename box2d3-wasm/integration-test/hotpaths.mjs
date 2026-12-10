@@ -203,6 +203,77 @@ export function testHotPaths(b2, label, far = 0) {
   step(2);
   sameWorlds('SetTransform');
 
+  // ...From: the floating point arguments of the XY variants, read as float64 from memory
+  const args = b2._malloc(8 * 32);
+  const a = args >> 3;
+  const put = (...values) => { views(); f64.set(values, a); };
+  b2.b2World_SetGravity(A.worldId, vec(-0.25, -8));
+  put(-0.25, -8);
+  b2.b2World_SetGravityFrom(B.worldId, args);
+  b2.b2Body_SetLinearVelocity(a0, vec(-0.5, 1.75));
+  put(-0.5, 1.75);
+  b2.b2Body_SetLinearVelocityFrom(b0, args);
+  b2.b2Body_SetAngularVelocity(a1, 0.75);
+  put(0.75);
+  b2.b2Body_SetAngularVelocityFrom(b1, args);
+  b2.b2Body_ApplyForceToCenter(a2, vec(12, 5), true);
+  put(12, 5);
+  b2.b2Body_ApplyForceToCenterFrom(b2b, args, true);
+  b2.b2Body_ApplyForce(a3, vec(-3, 8), pos(far + 4.5, 4), true);
+  put(-3, 8, far + 4.5, 4);
+  b2.b2Body_ApplyForceFrom(b3, args, true);
+  b2.b2Body_ApplyLinearImpulse(a4, vec(0.25, 0.5), pos(far + 6.1, 5.2), true);
+  put(0.25, 0.5, far + 6.1, 5.2);
+  b2.b2Body_ApplyLinearImpulseFrom(b4, args, true);
+  b2.b2Body_ApplyLinearImpulseToCenter(a0, vec(0.1, 0.2), true);
+  put(0.1, 0.2);
+  b2.b2Body_ApplyLinearImpulseToCenterFrom(b0, args, true);
+  b2.b2Body_ApplyTorque(a1, 2.5, true);
+  put(2.5);
+  b2.b2Body_ApplyTorqueFrom(b1, args, true);
+  b2.b2Body_ApplyAngularImpulse(a2, 0.3, true);
+  put(0.3);
+  b2.b2Body_ApplyAngularImpulseFrom(b2b, args, true);
+  const rot2 = keep(b2.b2MakeRot(-0.4));
+  b2.b2Body_SetTransform(a3, pos(far + 3, 7), rot2);
+  put(far + 3, 7, rot2.c, rot2.s);
+  b2.b2Body_SetTransformFrom(b3, args);
+  target.p.Set(far - 4, 4.5);
+  target.q.SetAngle(-0.1);
+  b2.b2Body_SetTargetTransform(A.kinematicId, target, 1 / 30, true);
+  put(far - 4, 4.5, target.q.c, target.q.s, 1 / 30);
+  b2.b2Body_SetTargetTransformFrom(B.kinematicId, args, true);
+  b2.b2Shape_ApplyWind(A.shapes[4], vec(3, 0), 1, 0.25, true);
+  put(3, 0, 1, 0.25);
+  b2.b2Shape_ApplyWindFrom(B.shapes[4], args, true);
+  b2.b2Shape_ApplyBuoyancy(A.shapes[0], normal, surface, 1.5, current, 0.5, 0.25, true);
+  put(0, 1, far, 2.5, 1.5, 0.25, 0, 0.5, 0.25);
+  b2.b2Shape_ApplyBuoyancyFrom(B.shapes[0], args, true);
+  b2.b2Shape_ApplyBuoyancyWithGravity(A.shapes[1], normal, surface, 1.5, current, 0.5, 0.25, vec(0.5, -12), true);
+  put(0, 1, far, 2.5, 1.5, 0.25, 0, 0.5, 0.25, 0.5, -12);
+  b2.b2Shape_ApplyBuoyancyWithGravityFrom(B.shapes[1], args, true);
+  step(3);
+  sameWorlds('From variants');
+  for (const bodyId of B.bodies) {
+    const into = (fn, x, y) => { fn(bodyId, x, y, out); return [f64[o], f64[o + 1]]; };
+    const from = (fn, x, y) => { put(x, y); fn(bodyId, args, args); return [f64[a], f64[a + 1]]; };
+    assert.deepEqual(from(b2.b2Body_GetWorldPointFrom, 0.25, -0.5), into(b2.b2Body_GetWorldPointInto, 0.25, -0.5));
+    assert.deepEqual(from(b2.b2Body_GetLocalPointFrom, far + 1.25, 3), into(b2.b2Body_GetLocalPointInto, far + 1.25, 3));
+    assert.deepEqual(from(b2.b2Body_GetWorldVectorFrom, 0.25, -0.5), into(b2.b2Body_GetWorldVectorInto, 0.25, -0.5));
+    assert.deepEqual(from(b2.b2Body_GetLocalVectorFrom, 0.25, -0.5), into(b2.b2Body_GetLocalVectorInto, 0.25, -0.5));
+    assert.deepEqual(from(b2.b2Body_GetWorldPointVelocityFrom, far + 1.25, 3), into(b2.b2Body_GetWorldPointVelocityInto, far + 1.25, 3));
+    assert.deepEqual(from(b2.b2Body_GetLocalPointVelocityFrom, 0.25, -0.5), into(b2.b2Body_GetLocalPointVelocityInto, 0.25, -0.5));
+  }
+  for (const [ox, oy, tx, ty] of [[far + 0.2, 8, 0, -20], [far - 30, 8, 0, 1]]) {
+    f64.fill(-7, o, o + 10);
+    const hit = b2.b2World_CastRayClosestXY(B.worldId, ox, oy, tx, ty, filter, out);
+    const expected = [...f64.subarray(o, o + 10)];
+    put(ox, oy, tx, ty);
+    f64.fill(-7, a + 4, a + 10);
+    assert.equal(b2.b2World_CastRayClosestFrom(B.worldId, args, filter, args), hit);
+    if (hit) assert.deepEqual([...f64.subarray(a, a + 10)], expected);
+  }
+
   // explicit gravity buoyancy lifts in a world without gravity
   {
     const def = b2.b2DefaultWorldDef();
@@ -318,8 +389,48 @@ export function testHotPaths(b2, label, far = 0) {
   b2.b2Joint_SetLocalFrameBXY(pogoIdB, 0.25, -0.5, frame.q.c, frame.q.s);
   step(2);
   sameWorlds('local frames');
+  put(-0.25, 0.5, frame.q.c, frame.q.s);
+  b2.b2Joint_SetLocalFrameAFrom(pogoIdB, args);
+  b2.b2Joint_SetLocalFrameBFrom(pogoIdB, args);
+  b2.b2Joint_SetLocalFrameA(pogoId, frame);
+  b2.b2Joint_SetLocalFrameB(pogoId, frame);
+  b2.b2Joint_SetLocalFrameAXY(pogoId, -0.25, 0.5, frame.q.c, frame.q.s);
+  b2.b2Joint_SetLocalFrameBXY(pogoId, -0.25, 0.5, frame.q.c, frame.q.s);
+  step(2);
+  sameWorlds('local frames from memory');
   b2.b2DestroyJoint(pogoId);
   b2.b2DestroyJoint(pogoIdB);
+
+  // b2CreatePogoJointFrom: the varying members from memory, the rest from the (unchanged) definition
+  {
+    const def = keep(b2.b2DefaultPogoJointDef());
+    const base = def.base;
+    base.bodyIdA = A.groundId;
+    base.bodyIdB = A.bodies[1];
+    const fa = base.localFrameA, fb = base.localFrameB;
+    fa.p.Set(0.5, -0.25);
+    fa.q.SetAngle(0.1);
+    fb.p.Set(0, -0.3);
+    fb.q.SetAngle(-0.2);
+    def.normal.Set(0.6, 0.8);
+    Object.assign(def, { hertz: 6, dampingRatio: 0.7, restLength: 0.8, maxTensionForce: 40, maxCompressionForce: 300, impulse: 0.5, velocity: -0.25 });
+    const idA = b2.b2CreatePogoJoint(A.worldId, def);
+    const values = [fa.p.x, fa.p.y, fa.q.c, fa.q.s, fb.p.x, fb.p.y, fb.q.c, fb.q.s, def.normal.x, def.normal.y,
+      def.hertz, def.dampingRatio, def.restLength, def.maxTensionForce, def.maxCompressionForce, def.impulse, def.velocity];
+    assert.equal(values.length, b2.B2_POGO_JOINT_FROM_VALUES);
+    const plain = keep(b2.b2DefaultPogoJointDef());
+    plain.base.bodyIdA = B.groundId;
+    plain.base.bodyIdB = B.bodies[1];
+    put(...values);
+    b2.b2CreatePogoJointFrom(B.worldId, plain, args, out);
+    const idB = { index1: f64[o] | 0, world0: f64[o + 1] | 0, generation: f64[o + 2] | 0 };
+    assert(b2.b2Joint_IsValid(idB));
+    assert.equal(plain.restLength, b2.b2DefaultPogoJointDef().restLength, 'the definition is not modified');
+    step(3);
+    sameWorlds('b2CreatePogoJointFrom');
+    b2.b2DestroyJoint(idA);
+    b2.b2DestroyJoint(idB);
+  }
 
   const moverDef = keep(b2.b2DefaultMoverJointDef());
   const moverBase = moverDef.base;
@@ -334,6 +445,11 @@ export function testHotPaths(b2, label, far = 0) {
   assert.deepEqual(read(b2.b2MoverJoint_GetLinearVelocity(moverA)), moverVelocity);
   b2.b2MoverJoint_SetMaxVelocityForceXY(moverA, 30, 40);
   assert.deepEqual(read(b2.b2MoverJoint_GetMaxVelocityForce(moverA)), { x: 30, y: 40 });
+  put(-2.5, 0.5);
+  b2.b2MoverJoint_SetLinearVelocityFrom(moverA, args);
+  assert.deepEqual(read(b2.b2MoverJoint_GetLinearVelocity(moverA)), { x: -2.5, y: 0.5 });
+  b2.b2MoverJoint_SetMaxVelocityForceFrom(moverA, args);
+  assert.deepEqual(read(b2.b2MoverJoint_GetMaxVelocityForce(moverA)), { x: -2.5, y: 0.5 });
   b2.b2DestroyJoint(moverA);
   const motorDef = keep(b2.b2DefaultMotorJointDef());
   const motorBase = motorDef.base;
@@ -343,6 +459,9 @@ export function testHotPaths(b2, label, far = 0) {
   const motorA = { index1: f64[o], world0: f64[o + 1], generation: f64[o + 2] };
   b2.b2MotorJoint_SetLinearVelocityXY(motorA, -0.75, 0.5);
   assert.deepEqual(read(b2.b2MotorJoint_GetLinearVelocity(motorA)), { x: -0.75, y: 0.5 });
+  put(1.5, -0.25);
+  b2.b2MotorJoint_SetLinearVelocityFrom(motorA, args);
+  assert.deepEqual(read(b2.b2MotorJoint_GetLinearVelocity(motorA)), { x: 1.5, y: -0.25 });
   b2.b2DestroyJoint(motorA);
 
   // ---------------------------------------------------------------- particles
@@ -392,11 +511,24 @@ export function testHotPaths(b2, label, far = 0) {
   const vXY = read(b2.b2ParticleSystem_GetParticleVelocity(systemId, indexXY));
   assert.deepEqual(vXY, read(b2.b2ParticleSystem_GetParticleVelocity(systemId, indexDef)));
   assert.deepEqual(read(b2.b2ParticleSystem_GetParticlePosition(systemId, indexXY)), { x: 0.5, y: 6 });
+  put(0.5, 6.25, 1.25, -2.5, flags, color >>> 0, 3);
+  const indexFrom = b2.b2ParticleSystem_CreateParticleFrom(systemId, args);
+  const colorsNow = b2.b2ParticleSystem_GetColors(systemId);
+  assert.deepEqual([...colorsNow.subarray(4 * indexFrom, 4 * indexFrom + 4)], [30, 60, 90, 200]);
+  assert.equal(b2.b2ParticleSystem_GetParticleFlags(systemId, indexFrom), b2.b2ParticleSystem_GetParticleFlags(systemId, indexDef));
+  assert.equal(b2.b2ParticleSystem_GetParticleLifetime(systemId, indexFrom), b2.b2ParticleSystem_GetParticleLifetime(systemId, indexDef));
+  assert.deepEqual(read(b2.b2ParticleSystem_GetParticleVelocity(systemId, indexFrom)), vXY);
+  assert.deepEqual(read(b2.b2ParticleSystem_GetParticlePosition(systemId, indexFrom)), { x: 0.5, y: 6.25 });
 
   b2.b2ParticleSystem_ApplyLinearImpulseXY(systemId, indexXY, 0.001, 0);
   b2.b2ParticleSystem_ApplyForceXY(systemId, indexXY, 0.01, 0);
   b2.b2ParticleGroup_ApplyLinearImpulseXY(waterId, 0.01, 0.02);
   b2.b2ParticleGroup_ApplyForceXY(waterId, 0.1, 0.2);
+  put(0.001, 0);
+  b2.b2ParticleSystem_ApplyLinearImpulseFrom(systemId, indexFrom, args);
+  b2.b2ParticleSystem_ApplyForceFrom(systemId, indexFrom, args);
+  b2.b2ParticleGroup_ApplyLinearImpulseFrom(waterId, args);
+  b2.b2ParticleGroup_ApplyForceFrom(waterId, args);
   for (let i = 0; i < 10; ++i) b2.b2World_Step(A.worldId, 1 / 60, 4);
 
   // buffer offsets against the views
@@ -460,6 +592,9 @@ export function testHotPaths(b2, label, far = 0) {
     const pv = read(b2.b2ParticleGroup_GetLinearVelocityFromPoint(groupId, vec(c.x + 0.1, c.y)));
     b2.b2ParticleGroup_GetLinearVelocityFromPointInto(groupId, c.x + 0.1, c.y, out);
     assert.deepEqual([f64[o], f64[o + 1]], [pv.x, pv.y]);
+    put(c.x + 0.1, c.y);
+    b2.b2ParticleGroup_GetLinearVelocityFromPointFrom(groupId, args, args);
+    assert.deepEqual([f64[a], f64[a + 1]], [pv.x, pv.y]);
   }
   // the elastic group turned (angular velocity 1 for 10 steps)
   assert(b2.b2ParticleGroup_ComputeRotationInto(elasticId, out));
@@ -478,6 +613,7 @@ export function testHotPaths(b2, label, far = 0) {
 
   b2.b2DestroyWorld(A.worldId);
   b2.b2DestroyWorld(B.worldId);
+  b2._free(args);
   for (const value of toDelete.reverse()) value.delete();
   console.log(`👍 ${label}: zero-garbage helpers match their allocating equivalents`);
 }

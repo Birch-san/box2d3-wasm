@@ -146,7 +146,7 @@ A frame loop that calls into the module can produce a lot of JavaScript garbage,
 
 The helpers below take only numbers, ids and existing handles, and return only numbers and booleans: they allocate nothing in JavaScript (alloc.mjs asserts < 1 byte per call, against ~0.1 bytes of profiler noise, in all four builds). Results go into wasm memory that you read through typed array views you keep across frames.
 
-**Conventions.** `…XY` variants take scalars instead of `b2Vec2`/`b2Pos`/`b2Rot`/`b2Transform` objects, a rotation as cosine and sine. `…Into(…, outPtr)` variants write their results as float64 at the byte offset `outPtr` (a multiple of 8): the module's scratch block (`b2Scratch_GetPointer()`, 1024 bytes, stable) or memory from `box2d._malloc`. float64 keeps `b2Pos` exact in the double precision builds and integers (ids, counts) exact. Bulk outputs (`BodyStateBuffer`, `b2World_GetBodyMoveEventsInto`) are float32 records with positions relative to an origin you choose, so they stay precise in large worlds and can go to the GPU as they are.
+**Conventions.** `…XY` variants take scalars instead of `b2Vec2`/`b2Pos`/`b2Rot`/`b2Transform` objects, a rotation as cosine and sine. `…From(…, inPtr)` variants read those floating point arguments as float64 from wasm memory instead (same order), which is garbage free in every V8 tier (see *Double arguments*). `…Into(…, outPtr)` variants write their results as float64 at the byte offset `outPtr` (a multiple of 8): the module's scratch block (`b2Scratch_GetPointer()`, 1024 bytes, stable) or memory from `box2d._malloc`. float64 keeps `b2Pos` exact in the double precision builds and integers (ids, counts) exact. Bulk outputs (`BodyStateBuffer`, `b2World_GetBodyMoveEventsInto`) are float32 records with positions relative to an origin you choose, so they stay precise in large worlds and can go to the GPU as they are.
 
 **Views and heap growth.** Keep one `Float64Array`/`Float32Array`/`Int32Array` over the whole heap and index it with byte offsets (`>> 3`, `>> 2`). When the heap grows, its `ArrayBuffer` is replaced (in `compat` the old views become empty; in `deluxe` they stay on the old, smaller `SharedArrayBuffer`). `b2Heap_GetPageCount()` is a cheap allocation free check: rebuild the views only when it changed, after `b2Heap_RefreshViews()` (in `deluxe` the heap can grow on a worker, and the module's `HEAPU8` is only refreshed on its next own access). Any call that allocates in wasm can grow the heap (creating bodies, particles, the first step...), so check once per frame after the step, and again after you create things. Pre-growing the heap once at startup (`box2d._free(box2d._malloc(64 << 20))`) avoids growth during play.
 
@@ -172,10 +172,14 @@ const S = box2d.b2ParticleBufferSlot;
 const offsets = box2d._malloc(4 * S.slotCount);
 const ray = scratch >> 3;
 
+const args = box2d._malloc(8 * 16), a = args >> 3;  // arguments of the ...From variants
+
 function frame(dt) {
-  // forces: ids and numbers only
-  box2d.b2Body_ApplyForceToCenterXY(playerId, fx, fy, true);
-  if (box2d.b2World_CastRayClosestXY(worldId, px, py, 0, -2, filter, scratch)) {
+  // forces: ids and numbers only; per frame code passes its doubles through memory
+  f64[a] = fx; f64[a + 1] = fy;
+  box2d.b2Body_ApplyForceToCenterFrom(playerId, args, true);
+  f64[a] = px; f64[a + 1] = py; f64[a + 2] = 0; f64[a + 3] = -2;
+  if (box2d.b2World_CastRayClosestFrom(worldId, args, filter, scratch)) {
     // [point.x, point.y, normal.x, normal.y, fraction, shapeId.index1, .world0, .generation, ...]
     groundY = f64[ray + 1];
   }
@@ -190,6 +194,8 @@ function frame(dt) {
   for (let slot = 0; slot < bodyIds.length; slot++) {
     const k = base + slot * box2d.B2_BODY_STATE_STRIDE;
     drawSprite(slot, f32[k], f32[k + 1], f32[k + 2], f32[k + 3]);
+    // a hot loop: V8 optimizes it, so the XY form is garbage free here too
+    box2d.b2Body_ApplyForceToCenterXY(bodyIds[slot], 0, -9.8 * masses[slot], false);
   }
 
   const count = box2d.b2ParticleSystem_GetBufferOffsets(systemId, offsets, 0);
@@ -205,12 +211,13 @@ function frame(dt) {
 - Bodies: `b2Body_Get{Position,Rotation,Transform,LinearVelocity,State,WorldCenter,LocalCenter}Into`, `b2Body_Get{World,Local}{Point,Vector}Into`, `b2Body_Get{World,Local}PointVelocityInto`, `b2Body_SetLinearVelocityXY`, `b2Body_SetTransformXY`, `b2Body_SetTargetTransformXY`, `b2Body_ApplyForce(ToCenter)XY`, `b2Body_ApplyLinearImpulse(ToCenter)XY`. `b2Body_GetStateInto` writes `[x, y, cos, sin, vx, vy, angularVelocity, awake]`.
 - `BodyStateBuffer`: register bodies once (`Add` returns a slot), then `Update()` (all), `UpdateMoved(worldId)` (only the bodies in the last step's move events, the cheap per frame call) or `UpdateSlot(slot)` fill a float32 block (`GetDataPointer()`, `B2_BODY_STATE_STRIDE` = 8 values per slot, the `b2Body_GetStateInto` layout, positions relative to `SetOrigin(x, y)`; awake is -1 for an empty slot or a destroyed body). `Add` may reallocate the block; the updates do not.
 - Shapes: `b2Shape_ApplyBuoyancyXY`, `b2Shape_ApplyWindXY`, and `b2Shape_ApplyBuoyancyWithGravity(XY)` (Box2D fork API): buoyancy for an explicit gravity vector, for gravity fields in a world whose gravity is zero.
+- `…From` (arguments from memory): `b2World_SetGravityFrom`, `b2World_CastRayClosestFrom`, `b2Body_Get{World,Local}{Point,Vector}From`, `b2Body_Get{World,Local}PointVelocityFrom`, `b2Body_Set{LinearVelocity,AngularVelocity,Transform,TargetTransform}From`, `b2Body_Apply{Force,ForceToCenter,LinearImpulse,LinearImpulseToCenter,Torque,AngularImpulse}From`, `b2Shape_Apply{Wind,Buoyancy,BuoyancyWithGravity}From`, `b2Joint_SetLocalFrame{A,B}From`, `b2MoverJoint_Set{LinearVelocity,MaxVelocityForce}From`, `b2MotorJoint_SetLinearVelocityFrom`, `b2CreatePogoJointFrom` (a pogo joint whose frames, normal, spring and warm starting values come from memory, for character controllers that rebuild it every step), `b2ParticleSystem_CreateParticleFrom` (every argument from memory, the rgba word too: with alpha >= 64 it is no small integer), `b2ParticleSystem_Apply{Force,LinearImpulse}From`, `b2ParticleGroup_Apply{Force,LinearImpulse}From`, `b2ParticleGroup_GetLinearVelocityFromPointFrom`. Query variants take `(id, inPtr, outPtr)` and may write their result over their input.
 - Joints: `b2CreatePogoJointInto`, `b2CreateMoverJointInto`, `b2CreateMotorJointInto` (write the new id), `b2Joint_SetLocalFrame{A,B}XY`, `b2Joint_GetConstraintForceInto`, `b2PogoJoint_GetStateInto`, `b2MoverJoint_SetLinearVelocityXY`, `b2MoverJoint_SetMaxVelocityForceXY`, `b2MotorJoint_SetLinearVelocityXY`.
 - Particles: `b2ParticleSystem_GetBufferOffsets(systemId, outPtr, flags)` writes the byte offsets of all particle buffers and the counts (int32, indexed by `b2ParticleBufferSlot`), replacing the view getters. The `b2ParticleBufferFlag` flags select the mutable positions/velocities (same invalidation as `GetMutablePositions/Velocities`) and request the lazily allocated buffers (colors, user data, expiration times; their offset is 0 otherwise). After writing positions or velocities through your own views of the read-only offsets, call `b2ParticleSystem_MarkPositionsDirty` / `MarkVelocitiesDirty`. Also `b2ParticleSystem_CreateParticleXY(systemId, x, y, vx, vy, flags, rgba, lifetime)` (rgba = `r | g << 8 | b << 16 | a << 24`), `b2ParticleSystem_Apply{Force,LinearImpulse}XY`, `b2ParticleGroup_GetStateInto` (center, velocity, angular velocity, mass, inertia), `b2ParticleGroup_GetTransformInto`, `b2ParticleGroup_GetLinearVelocityFromPointInto`, `b2ParticleGroup_Apply{Force,LinearImpulse}XY`, and `b2ParticleGroup_ComputeRotationInto`: the orientation of any group, also deformable ones (Box2D fork `b2ParticleGroup_ComputeRotation`: rigid groups give their transform rotation, groups with elastic triads the best fit rotation of the triads' rest shapes onto the current positions).
 
 **Ids from memory.** Ids passed as arguments cost nothing (embind copies them through the stack). For ids written by an `…Into` helper, keep one plain object and copy the fields with `| 0`: `id.index1 = f64[k] | 0; id.world0 = f64[k + 1] | 0; id.generation = f64[k + 2] | 0`. Fields holding doubles would be boxed when embind reads them.
 
-**Double arguments.** V8 passes doubles unboxed when it inlines the call, which it does for a monomorphic call site in optimized code; elsewhere (cold code, or one call site calling two different module instances) a computed double argument is boxed by the caller (16 bytes). Pass values read from typed arrays or computed locally, from hot code, and use one module instance per page.
+**Double arguments.** V8 passes a fractional number to a function as a heap number (16 bytes) unless optimized code inlines the call. Hot loops (per body, per particle) get optimized and inlined, so the `…XY` variants are garbage free there. Code that runs once per frame or per step often never leaves V8's baseline tiers (Ignition, Sparkplug, Maglev), and there every computed double argument allocates, also for the bindings' ordinary functions (`b2Body_SetAngularVelocity(id, w)`). Integers, booleans, ids and handles are passed without allocation in every tier. For such code use the `…From` variants: write the arguments into a `Float64Array` over the heap (the scratch block or your own `_malloc` block) and pass the offset. `alloc.mjs` shows both: ~33 bytes per call for `b2Body_ApplyForceToCenterXY(id, fx, fy, wake)` in unoptimized code, 0 for `b2Body_ApplyForceToCenterFrom(id, args, wake)`. One call site calling two module instances (e.g. `deluxe` and `compat` in one page) also stays unoptimized.
 
 **Property accessors.** The build patches embind's class property accessors (`shell/modify_emscripten_mjs.embind.awk`) so that reading or writing a number property (`vec.x = 1`, `def.restLength = 0.5`) allocates nothing beyond V8's own number boxing in unoptimized code (embind built an error label string per access and a destructors array per write). Getting a nested struct member (`def.base`, `def.normal`) still returns a new handle: fetch it once and keep it.
 

@@ -350,3 +350,53 @@
 /** Indices of the int32 values written by b2ParticleSystem_GetBufferOffsets. */
 @ b2ParticleBufferFlag
 /** Flags of b2ParticleSystem_GetBufferOffsets: combine with |. */
+@ b2World_SetGravityFrom b2Body_SetLinearVelocityFrom b2Body_ApplyForceToCenterFrom b2Body_ApplyLinearImpulseToCenterFrom b2MoverJoint_SetLinearVelocityFrom b2MoverJoint_SetMaxVelocityForceFrom b2MotorJoint_SetLinearVelocityFrom b2ParticleSystem_ApplyForceFrom b2ParticleSystem_ApplyLinearImpulseFrom b2ParticleGroup_ApplyForceFrom b2ParticleGroup_ApplyLinearImpulseFrom
+/**
+ * As the XY variant, with the vector [x, y] read as float64 from inPtr instead of passed. Garbage free
+ * in every V8 tier: a fractional number passed as an argument is a new heap number unless optimized
+ * code inlines the call, which per frame code often is not.
+ */
+@ b2Body_SetAngularVelocityFrom b2Body_ApplyTorqueFrom b2Body_ApplyAngularImpulseFrom
+/** As the function without From, with its one floating point argument read as float64 from inPtr. */
+@ b2Body_SetTransformFrom b2Joint_SetLocalFrameAFrom b2Joint_SetLocalFrameBFrom
+/** As the XY variant, with [x, y, cos, sin] read as float64 from inPtr. */
+@ b2Body_SetTargetTransformFrom
+/** b2Body_SetTargetTransformXY with [x, y, cos, sin, timeStep] read as float64 from inPtr. */
+@ b2Body_ApplyForceFrom b2Body_ApplyLinearImpulseFrom
+/** As the XY variant, with [x, y, pointX, pointY] read as float64 from inPtr. */
+@ b2Body_GetWorldPointFrom b2Body_GetLocalPointFrom b2Body_GetWorldVectorFrom b2Body_GetLocalVectorFrom b2Body_GetWorldPointVelocityFrom b2Body_GetLocalPointVelocityFrom b2ParticleGroup_GetLinearVelocityFromPointFrom
+/** (id, inPtr, outPtr): the point or vector [x, y] read as float64 from inPtr, the result [x, y] written at outPtr (which may be inPtr). */
+@ b2World_CastRayClosestFrom
+/**
+ * b2World_CastRayClosestXY with [originX, originY, translationX, translationY] read as float64 from
+ * inPtr: (worldId, inPtr, filter, outPtr), outPtr may be inPtr.
+ */
+@ b2Shape_ApplyWindFrom
+/** b2Shape_ApplyWindXY with [windX, windY, drag, lift] read as float64 from inPtr. */
+@ b2Shape_ApplyBuoyancyFrom
+/**
+ * b2Shape_ApplyBuoyancyXY with [normalX, normalY, surfaceX, surfaceY, density, velocityX, velocityY,
+ * linearDrag, angularDrag] read as float64 from inPtr.
+ */
+@ b2Shape_ApplyBuoyancyWithGravityFrom
+/**
+ * b2Shape_ApplyBuoyancyWithGravityXY with [normalX, normalY, surfaceX, surfaceY, density, velocityX,
+ * velocityY, linearDrag, angularDrag, gravityX, gravityY] read as float64 from inPtr.
+ */
+@ b2CreatePogoJointFrom
+/**
+ * Creates a pogo joint from a definition whose varying members are read as float64 from inPtr, for
+ * character controllers that rebuild the joint every step: (worldId, def, inPtr, outPtr) with
+ * [localFrameA.x, .y, .cos, .sin, localFrameB.x, .y, .cos, .sin, normal.x, normal.y, hertz, dampingRatio,
+ * restLength, maxTensionForce, maxCompressionForce, impulse, velocity] (B2_POGO_JOINT_FROM_VALUES). The
+ * bodies and the other members come from def, which is not modified. Writes the joint id
+ * [index1, world0, generation] at outPtr.
+ */
+@ B2_POGO_JOINT_FROM_VALUES
+/** Number of float64 values b2CreatePogoJointFrom reads. */
+@ b2ParticleSystem_CreateParticleFrom
+/**
+ * b2ParticleSystem_CreateParticleXY with all its arguments [x, y, vx, vy, flags, rgba, lifetime] read as
+ * float64 from inPtr: (systemId, inPtr) (an rgba word with alpha >= 64 is no small integer, so it would
+ * allocate as an argument too). Returns the index or -1.
+ */
