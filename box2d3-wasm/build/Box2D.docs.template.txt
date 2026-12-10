@@ -151,3 +151,202 @@
  * Creates a particle group owned by the returned object: deleting the object destroys the group and
  * its particles, unless Box2D already destroyed it (join, empty group, destroyed system or world).
  */
+
+# ---------------------------------------------------------------------------------------------------
+# Zero-garbage helpers (csrc/hotpaths.cpp, README "Zero-garbage hot paths")
+# ...XY: scalar arguments instead of b2Vec2/b2Pos/b2Rot/b2Transform objects.
+# ...Into(..., outPtr): results written as float64 at the byte offset outPtr (a multiple of 8).
+# ---------------------------------------------------------------------------------------------------
+@ b2Scratch_GetPointer
+/**
+ * Byte offset of the module's scratch block in wasm memory (8 byte aligned, b2Scratch_GetByteLength
+ * bytes, stable for the lifetime of the module). Pass it as `outPtr` to the ...Into helpers and read
+ * the results through a Float64Array over the heap at index `outPtr >> 3`. Each call overwrites the
+ * block from its start, so read the results before the next ...Into call (or pass `outPtr + 8 * k` to
+ * keep several results). Main thread only.
+ */
+@ b2Scratch_GetByteLength
+/** Size of the scratch block in bytes (1024: 128 float64 values). */
+@ b2Heap_GetPageCount
+/**
+ * Current size of wasm memory in 64 KiB pages. Cheap (no allocation). The heap's ArrayBuffer is
+ * replaced when the heap grows, which detaches every typed array view over the old buffer (they become
+ * empty): keep your views and recreate them only when this number changed, after b2Heap_RefreshViews.
+ */
+@ b2Heap_RefreshViews
+/**
+ * Makes the module's HEAPU8/HEAPU16/HEAPU32 views current. In the threaded (deluxe) build the heap can
+ * grow on a worker thread, and the module only notices on its next own memory access, so call this
+ * before taking `HEAPU8.buffer` to build new views.
+ */
+@ b2World_EnableProfiling
+/**
+ * Enables or disables the profile timers of this world (enabled by default). Every timer read is a call
+ * into JavaScript (performance.now()) that allocates a boxed number, about 70 per step (~0.8 KB of
+ * garbage per step). Disabled, the step reads no clock and b2World_GetProfile returns zeros. The
+ * simulation is identical either way. Measure the step yourself with one performance.now() around it.
+ */
+@ b2World_IsProfilingEnabled
+/** Whether the profile timers of this world are enabled (b2World_EnableProfiling). */
+@ b2World_SetGravityXY b2Body_SetLinearVelocityXY b2MoverJoint_SetLinearVelocityXY b2MoverJoint_SetMaxVelocityForceXY b2MotorJoint_SetLinearVelocityXY
+/** As the function without XY, with the vector as two numbers. */
+@ b2World_GetGravityInto
+/** Writes the world gravity [x, y] as float64 at outPtr. */
+@ b2World_CastRayClosestXY
+/**
+ * b2World_CastRayClosest without the b2RayResult handle: (worldId, originX, originY, translationX,
+ * translationY, filter, outPtr). Returns whether something was hit; on a hit writes float64
+ * [point.x, point.y, normal.x, normal.y, fraction, shapeId.index1, shapeId.world0, shapeId.generation,
+ * nodeVisits, leafVisits] at outPtr (nothing is written on a miss).
+ */
+@ b2World_GetBodyMoveEventsInto
+/**
+ * Copies the body move events of the last step into wasm memory: (worldId, outPtr, capacity, originX,
+ * originY). Returns the total number of events (only the first `capacity` are written). Each record is
+ * B2_BODY_MOVE_EVENT_BYTES (32) bytes: float32 [x, y, cos, sin] (x, y relative to the origin, so the
+ * float32 values stay precise in large worlds), then the raw b2BodyId (int32 index1 at byte 16, uint16
+ * world0 at byte 20, uint16 generation at byte 22), uint32 user data at byte 24 and int32 fellAsleep at
+ * byte 28.
+ */
+@ B2_BODY_MOVE_EVENT_BYTES
+/** Size of a b2World_GetBodyMoveEventsInto record in bytes. */
+@ B2_BODY_STATE_STRIDE
+/**
+ * Values per body in the body state layout used by BodyStateBuffer (float32) and b2Body_GetStateInto
+ * (float64): [x, y, cos, sin, vx, vy, angularVelocity, awake], awake being 1 (awake), 0 (sleeping or
+ * disabled) or -1 (invalid id or empty slot).
+ */
+@ b2Body_GetPositionInto
+/** Writes the body origin [x, y] as float64 at outPtr (exact b2Pos in the double precision builds). */
+@ b2Body_GetRotationInto
+/** Writes the body rotation [cos, sin] as float64 at outPtr. */
+@ b2Body_GetTransformInto
+/** Writes the body transform [x, y, cos, sin] as float64 at outPtr. */
+@ b2Body_GetLinearVelocityInto
+/** Writes the linear velocity of the center of mass [vx, vy] as float64 at outPtr. */
+@ b2Body_GetStateInto
+/**
+ * Writes [x, y, cos, sin, vx, vy, angularVelocity, awake] as float64 at outPtr (awake: 1, 0, or -1 for
+ * an invalid id). One call instead of GetTransform + GetLinearVelocity + GetAngularVelocity + IsAwake.
+ */
+@ b2Body_GetWorldCenterInto b2Body_GetLocalCenterInto
+/** Writes the center of mass [x, y] (world or body local coordinates) as float64 at outPtr. */
+@ b2Body_GetWorldPointInto b2Body_GetLocalPointInto b2Body_GetWorldVectorInto b2Body_GetLocalVectorInto b2Body_GetWorldPointVelocityInto b2Body_GetLocalPointVelocityInto
+/** As the function without Into, with the point or vector as two numbers: (bodyId, x, y, outPtr). Writes [x, y] as float64. */
+@ b2Body_SetTransformXY
+/** b2Body_SetTransform(bodyId, x, y, cos, sin): the rotation as cosine and sine (see b2MakeRot). */
+@ b2Body_SetTargetTransformXY
+/** b2Body_SetTargetTransform(bodyId, x, y, cos, sin, timeStep, wake). */
+@ b2Body_ApplyForceXY b2Body_ApplyLinearImpulseXY
+/** (bodyId, x, y, pointX, pointY, wake): the force or impulse and its world point as numbers. */
+@ b2Body_ApplyForceToCenterXY b2Body_ApplyLinearImpulseToCenterXY
+/** (bodyId, x, y, wake): the force or impulse as two numbers. */
+@ b2Shape_ApplyBuoyancyWithGravity
+/**
+ * b2Shape_ApplyBuoyancy with an explicit gravity vector instead of the world gravity, for gravity
+ * fields in a world without gravity: (shapeId, waterNormal, waterPosition, density, waterVelocity,
+ * linearDrag, angularDrag, gravity, wake).
+ */
+@ b2Shape_ApplyBuoyancyXY
+/**
+ * b2Shape_ApplyBuoyancy(shapeId, normalX, normalY, surfaceX, surfaceY, density, velocityX, velocityY,
+ * linearDrag, angularDrag, wake).
+ */
+@ b2Shape_ApplyBuoyancyWithGravityXY
+/**
+ * b2Shape_ApplyBuoyancyWithGravity(shapeId, normalX, normalY, surfaceX, surfaceY, density, velocityX,
+ * velocityY, linearDrag, angularDrag, gravityX, gravityY, wake).
+ */
+@ b2Shape_ApplyWindXY
+/** b2Shape_ApplyWind(shapeId, windX, windY, drag, lift, wake). */
+@ b2CreatePogoJointInto b2CreateMoverJointInto b2CreateMotorJointInto
+/**
+ * Creates the joint and writes its id [index1, world0, generation] as float64 at outPtr instead of
+ * returning a new id object. Copy them into a long-lived id object with `| 0` (integer fields keep it
+ * allocation free when it is passed back): id.index1 = f64[i] | 0; id.world0 = f64[i + 1] | 0; ...
+ */
+@ b2Joint_SetLocalFrameAXY b2Joint_SetLocalFrameBXY
+/** (jointId, x, y, cos, sin): the local frame as numbers. */
+@ b2Joint_GetConstraintForceInto
+/** Writes [force.x, force.y, torque] as float64 at outPtr. */
+@ b2PogoJoint_GetStateInto
+/** Writes [currentLength, currentSpeed, impulse] as float64 at outPtr. */
+@ BodyStateBuffer
+/**
+ * A set of bodies registered once (Add) whose state is read in one call per frame (Update or
+ * UpdateMoved) into a float32 block in wasm memory: B2_BODY_STATE_STRIDE (8) values per slot,
+ * [x, y, cos, sin, vx, vy, angularVelocity, awake], positions relative to SetOrigin. Read it through a
+ * Float32Array over the heap at (GetDataPointer() >> 2) + slot * 8. Add can reallocate the block
+ * (GetDataPointer changes); Update, UpdateMoved and UpdateSlot do not. Delete it when done.
+ */
+@ BodyStateBuffer.Add
+/** Adds a body, reads its state and returns its slot. May reallocate the block (GetDataPointer changes). */
+@ BodyStateBuffer.Set
+/** Puts a body (or b2_nullBodyId: an empty slot) into an existing slot and reads its state. */
+@ BodyStateBuffer.Remove
+/** Empties a slot (awake becomes -1). Slots are not renumbered. */
+@ BodyStateBuffer.GetSlot
+/** The slot of a body, or -1. */
+@ BodyStateBuffer.SetOrigin
+/** World point subtracted from the positions before they are stored as float32 (default 0, 0). */
+@ BodyStateBuffer.Update
+/** Reads the state of every slot. Returns the number of awake bodies. */
+@ BodyStateBuffer.UpdateMoved
+/**
+ * Reads only the slots of bodies that moved in the last step of the world (its body move events; a
+ * body that fell asleep gets awake = 0). Other slots keep their values, so this is the cheap per frame
+ * update once Update ran. Bodies moved by b2Body_SetTransform while asleep need UpdateSlot. Returns
+ * the number of updated slots. A body in several slots only updates the last one.
+ */
+@ BodyStateBuffer.UpdateSlot
+/** Reads the state of one slot. */
+@ BodyStateBuffer.GetDataPointer
+/** Byte offset of the float32 block (count * stride values). */
+@ b2ParticleSystem_GetBufferOffsets
+/**
+ * Writes the byte offsets of the particle buffers and the element counts as int32 at outPtr
+ * (b2ParticleBufferSlot.slotCount values, indexed by b2ParticleBufferSlot) and returns the particle
+ * count. With heap views kept across frames this replaces the Get(Mutable)Positions/Velocities/... view
+ * getters, which each create a new typed array object. Call it again after every step and every particle
+ * or group creation/destruction (buffers can move, indices change). `flags` (b2ParticleBufferFlag):
+ * mutablePositions / mutableVelocities report the buffers as GetMutablePositions/Velocities do,
+ * invalidating cached group aggregates (and the query index for positions); requestColors,
+ * requestUserData, requestExpirationTimes and requestIndicesByExpirationTime allocate those buffers on
+ * first use, without the flag their offset is 0. Contacts, body contacts, pairs and triads use the word
+ * layouts of GetContacts etc. (B2_PARTICLE_*_WORDS).
+ */
+@ b2ParticleSystem_MarkPositionsDirty
+/**
+ * Call after writing particle positions through your own view of a buffer reported without
+ * mutablePositions: invalidates cached group aggregates and the query index, as GetMutablePositions does.
+ */
+@ b2ParticleSystem_MarkVelocitiesDirty
+/** Call after writing particle velocities through your own view: invalidates cached group aggregates. */
+@ b2ParticleSystem_CreateParticleXY
+/**
+ * b2ParticleSystem_CreateParticle without a definition: (systemId, x, y, vx, vy, flags, rgba, lifetime),
+ * position relative to the system origin, rgba = r | g << 8 | b << 16 | a << 24 (the byte order of the
+ * colors buffer; pass `>>> 0` values), lifetime 0 for infinite. Returns the index or -1.
+ */
+@ b2ParticleSystem_ApplyForceXY b2ParticleSystem_ApplyLinearImpulseXY
+/** (systemId, particleIndex, x, y). */
+@ b2ParticleGroup_ApplyForceXY b2ParticleGroup_ApplyLinearImpulseXY
+/** (groupId, x, y): distributed over the particles of the group. */
+@ b2ParticleGroup_GetStateInto
+/** Writes [center.x, center.y, linearVelocity.x, linearVelocity.y, angularVelocity, mass, inertia] as float64 at outPtr. */
+@ b2ParticleGroup_GetTransformInto
+/** Writes the group transform [x, y, cos, sin] as float64 at outPtr (only maintained for rigid groups). */
+@ b2ParticleGroup_ComputeRotationInto
+/**
+ * The current orientation of any group, also deformable ones (b2ParticleGroup_ComputeRotation): rigid
+ * groups give their transform rotation; groups with elastic triads the best fit rotation of the triads'
+ * rest shapes onto the current positions, composed with the creation rotation. Writes [cos, sin] as
+ * float64 at outPtr and returns true, or returns false (nothing written) when the group has no triad.
+ * One pass over the system's triads.
+ */
+@ b2ParticleGroup_GetLinearVelocityFromPointInto
+/** (groupId, x, y, outPtr): writes the velocity [vx, vy] of the group at the point as float64. */
+@ b2ParticleBufferSlot
+/** Indices of the int32 values written by b2ParticleSystem_GetBufferOffsets. */
+@ b2ParticleBufferFlag
+/** Flags of b2ParticleSystem_GetBufferOffsets: combine with |. */

@@ -1,5 +1,6 @@
 import { strict as assert } from 'assert';
 import Box2DFactory from '../build/dist/es/entry.mjs'
+import { testHotPaths } from './hotpaths.mjs';
 
 const box2d = await Box2DFactory({ pthreadCount: 3 });
 
@@ -1072,3 +1073,7 @@ runParticleTests(compat, 'compat');
   taskSystem.delete();
   console.log(`👍 particles: identical positions with 3 enkiTS workers, single threaded, pull model and the compat build (hash ${expected.positions.toString(16)})`);
 })();
+
+// Zero-garbage helpers against their allocating equivalents (allocation is measured by alloc.mjs)
+testHotPaths(box2d, 'deluxe');
+testHotPaths(compat, 'compat');

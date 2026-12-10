@@ -1914,6 +1914,8 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2World_SetMaxLinearSpeed", &b2World_SetMaxLinearSpeed);
     function("b2World_GetMaxLinearSpeed", &b2World_GetMaxLinearSpeed);
     function("b2World_GetProfile", &b2World_GetProfile);
+    function("b2World_EnableProfiling", &b2World_EnableProfiling);
+    function("b2World_IsProfilingEnabled", &b2World_IsProfilingEnabled);
     function("b2World_GetCounters", &b2World_GetCounters);
     function("b2World_GetMaxCapacity", &b2World_GetMaxCapacity);
     function("b2World_SetWorkerCount", &b2World_SetWorkerCount);
@@ -2217,6 +2219,7 @@ EMSCRIPTEN_BINDINGS(box2d) {
     function("b2Shape_GetClosestPoint", &b2Shape_GetClosestPoint);
     function("b2Shape_ApplyWind", &b2Shape_ApplyWind);
     function("b2Shape_ApplyBuoyancy", &b2Shape_ApplyBuoyancy);
+    function("b2Shape_ApplyBuoyancyWithGravity", &b2Shape_ApplyBuoyancyWithGravity);
 
     // ------------------------------------------------------------------------
     // b2Body

@@ -132,6 +132,88 @@ gl.bufferSubData(gl.ARRAY_BUFFER, 0, positions);                 // no copy on t
 
 **Debug draw.** `b2World_Draw` draws particles when `b2DebugDraw.drawParticles` is set (the default). The `DebugDrawCommandBuffer` collects the visible particles of all systems in one call per system: `GetParticleBatchCount()`, `GetParticleBatch(i)` (`{start, count, radius, hasColors}`), and the zero copy views `GetParticlePositions()` (relative to `SetOrigin`) and `GetParticleColors()`, valid until the next draw or `ClearCommands()`. `demo/utils/debugDraw.mjs` renders them on a 2D canvas with one fill per color bucket.
 
+### Zero-garbage hot paths
+
+A frame loop that calls into the module can produce a lot of JavaScript garbage, and with it GC pauses. Measured per call in optimized code (`node integration-test/alloc.mjs`):
+
+| what | garbage per call |
+|---|---|
+| a function returning a class (`b2Body_GetPosition`, `b2World_CastRayClosest`, `b2Joint_GetConstraintForce`...): a new handle every time | ~650 bytes per handle |
+| a function returning an id or other value object (`b2Body_GetWorld`, `b2CreatePogoJoint`...) | ~55 bytes |
+| a typed array view getter (`b2ParticleSystem_GetPositions`...) | ~100-140 bytes |
+| `b2World_Step` with profiling on: ~70 clock reads, each a `performance.now()` boxed number | ~800 bytes per step |
+| ids passed as arguments, numbers passed and returned when V8 inlines the call | 0 |
+
+The helpers below take only numbers, ids and existing handles, and return only numbers and booleans: they allocate nothing in JavaScript (alloc.mjs asserts < 1 byte per call, against ~0.1 bytes of profiler noise, in all four builds). Results go into wasm memory that you read through typed array views you keep across frames.
+
+**Conventions.** `…XY` variants take scalars instead of `b2Vec2`/`b2Pos`/`b2Rot`/`b2Transform` objects, a rotation as cosine and sine. `…Into(…, outPtr)` variants write their results as float64 at the byte offset `outPtr` (a multiple of 8): the module's scratch block (`b2Scratch_GetPointer()`, 1024 bytes, stable) or memory from `box2d._malloc`. float64 keeps `b2Pos` exact in the double precision builds and integers (ids, counts) exact. Bulk outputs (`BodyStateBuffer`, `b2World_GetBodyMoveEventsInto`) are float32 records with positions relative to an origin you choose, so they stay precise in large worlds and can go to the GPU as they are.
+
+**Views and heap growth.** Keep one `Float64Array`/`Float32Array`/`Int32Array` over the whole heap and index it with byte offsets (`>> 3`, `>> 2`). When the heap grows, its `ArrayBuffer` is replaced (in `compat` the old views become empty; in `deluxe` they stay on the old, smaller `SharedArrayBuffer`). `b2Heap_GetPageCount()` is a cheap allocation free check: rebuild the views only when it changed, after `b2Heap_RefreshViews()` (in `deluxe` the heap can grow on a worker, and the module's `HEAPU8` is only refreshed on its next own access). Any call that allocates in wasm can grow the heap (creating bodies, particles, the first step...), so check once per frame after the step, and again after you create things. Pre-growing the heap once at startup (`box2d._free(box2d._malloc(64 << 20))`) avoids growth during play.
+
+```js
+const scratch = box2d.b2Scratch_GetPointer();
+let pages = -1, f64, f32, i32;
+function heapViews() {
+  const p = box2d.b2Heap_GetPageCount();
+  if (p === pages) return;
+  pages = p;
+  box2d.b2Heap_RefreshViews();
+  const buffer = box2d.HEAPU8.buffer;
+  f64 = new Float64Array(buffer);
+  f32 = new Float32Array(buffer);
+  i32 = new Int32Array(buffer);
+}
+
+box2d.b2World_EnableProfiling(worldId, false);     // no performance.now() garbage in the step
+const bodies = new box2d.BodyStateBuffer(64);       // registered once
+for (const bodyId of bodyIds) bodies.Add(bodyId);
+bodies.Update();
+const S = box2d.b2ParticleBufferSlot;
+const offsets = box2d._malloc(4 * S.slotCount);
+const ray = scratch >> 3;
+
+function frame(dt) {
+  // forces: ids and numbers only
+  box2d.b2Body_ApplyForceToCenterXY(playerId, fx, fy, true);
+  if (box2d.b2World_CastRayClosestXY(worldId, px, py, 0, -2, filter, scratch)) {
+    // [point.x, point.y, normal.x, normal.y, fraction, shapeId.index1, .world0, .generation, ...]
+    groundY = f64[ray + 1];
+  }
+
+  const t0 = performance.now();                     // one clock read instead of ~70
+  box2d.b2World_Step(worldId, dt, 4);
+  stepMs = performance.now() - t0;
+
+  heapViews();
+  bodies.UpdateMoved(worldId);                      // only the bodies that moved
+  const base = bodies.GetDataPointer() >> 2;        // [x, y, cos, sin, vx, vy, w, awake] per slot
+  for (let slot = 0; slot < bodyIds.length; slot++) {
+    const k = base + slot * box2d.B2_BODY_STATE_STRIDE;
+    drawSprite(slot, f32[k], f32[k + 1], f32[k + 2], f32[k + 3]);
+  }
+
+  const count = box2d.b2ParticleSystem_GetBufferOffsets(systemId, offsets, 0);
+  const positions = i32[(offsets >> 2) + S.positions] >> 2; // float index of [x0, y0, x1, y1, ...]
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, f32, positions, 2 * count);
+}
+```
+
+**The helpers** (signatures and output layouts are in the TypeScript declarations):
+
+- Memory: `b2Scratch_GetPointer`, `b2Scratch_GetByteLength`, `b2Heap_GetPageCount`, `b2Heap_RefreshViews`.
+- World: `b2World_EnableProfiling` / `b2World_IsProfilingEnabled` (Box2D fork API; profiling stays on by default and `b2World_GetProfile` is all zero while it is off; time the step with one `performance.now()` around it instead), `b2World_SetGravityXY`, `b2World_GetGravityInto`, `b2World_CastRayClosestXY`, `b2World_GetBodyMoveEventsInto` (32 byte records: float32 x, y, cos, sin relative to an origin, the raw `b2BodyId`, user data, fellAsleep).
+- Bodies: `b2Body_Get{Position,Rotation,Transform,LinearVelocity,State,WorldCenter,LocalCenter}Into`, `b2Body_Get{World,Local}{Point,Vector}Into`, `b2Body_Get{World,Local}PointVelocityInto`, `b2Body_SetLinearVelocityXY`, `b2Body_SetTransformXY`, `b2Body_SetTargetTransformXY`, `b2Body_ApplyForce(ToCenter)XY`, `b2Body_ApplyLinearImpulse(ToCenter)XY`. `b2Body_GetStateInto` writes `[x, y, cos, sin, vx, vy, angularVelocity, awake]`.
+- `BodyStateBuffer`: register bodies once (`Add` returns a slot), then `Update()` (all), `UpdateMoved(worldId)` (only the bodies in the last step's move events, the cheap per frame call) or `UpdateSlot(slot)` fill a float32 block (`GetDataPointer()`, `B2_BODY_STATE_STRIDE` = 8 values per slot, the `b2Body_GetStateInto` layout, positions relative to `SetOrigin(x, y)`; awake is -1 for an empty slot or a destroyed body). `Add` may reallocate the block; the updates do not.
+- Shapes: `b2Shape_ApplyBuoyancyXY`, `b2Shape_ApplyWindXY`, and `b2Shape_ApplyBuoyancyWithGravity(XY)` (Box2D fork API): buoyancy for an explicit gravity vector, for gravity fields in a world whose gravity is zero.
+- Joints: `b2CreatePogoJointInto`, `b2CreateMoverJointInto`, `b2CreateMotorJointInto` (write the new id), `b2Joint_SetLocalFrame{A,B}XY`, `b2Joint_GetConstraintForceInto`, `b2PogoJoint_GetStateInto`, `b2MoverJoint_SetLinearVelocityXY`, `b2MoverJoint_SetMaxVelocityForceXY`, `b2MotorJoint_SetLinearVelocityXY`.
+- Particles: `b2ParticleSystem_GetBufferOffsets(systemId, outPtr, flags)` writes the byte offsets of all particle buffers and the counts (int32, indexed by `b2ParticleBufferSlot`), replacing the view getters. The `b2ParticleBufferFlag` flags select the mutable positions/velocities (same invalidation as `GetMutablePositions/Velocities`) and request the lazily allocated buffers (colors, user data, expiration times; their offset is 0 otherwise). After writing positions or velocities through your own views of the read-only offsets, call `b2ParticleSystem_MarkPositionsDirty` / `MarkVelocitiesDirty`. Also `b2ParticleSystem_CreateParticleXY(systemId, x, y, vx, vy, flags, rgba, lifetime)` (rgba = `r | g << 8 | b << 16 | a << 24`), `b2ParticleSystem_Apply{Force,LinearImpulse}XY`, `b2ParticleGroup_GetStateInto` (center, velocity, angular velocity, mass, inertia), `b2ParticleGroup_GetTransformInto`, `b2ParticleGroup_GetLinearVelocityFromPointInto`, `b2ParticleGroup_Apply{Force,LinearImpulse}XY`, and `b2ParticleGroup_ComputeRotationInto`: the orientation of any group, also deformable ones (Box2D fork `b2ParticleGroup_ComputeRotation`: rigid groups give their transform rotation, groups with elastic triads the best fit rotation of the triads' rest shapes onto the current positions).
+
+**Ids from memory.** Ids passed as arguments cost nothing (embind copies them through the stack). For ids written by an `…Into` helper, keep one plain object and copy the fields with `| 0`: `id.index1 = f64[k] | 0; id.world0 = f64[k + 1] | 0; id.generation = f64[k + 2] | 0`. Fields holding doubles would be boxed when embind reads them.
+
+**Double arguments.** V8 passes doubles unboxed when it inlines the call, which it does for a monomorphic call site in optimized code; elsewhere (cold code, or one call site calling two different module instances) a computed double argument is boxed by the caller (16 bytes). Pass values read from typed arrays or computed locally, from hot code, and use one module instance per page.
+
+**Property accessors.** The build patches embind's class property accessors (`shell/modify_emscripten_mjs.embind.awk`) so that reading or writing a number property (`vec.x = 1`, `def.restLength = 0.5`) allocates nothing beyond V8's own number boxing in unoptimized code (embind built an error label string per access and a destructors array per write). Getting a nested struct member (`def.base`, `def.normal`) still returns a new handle: fetch it once and keep it.
+
 ## Build from Source Pre-Requisites
 
 Install [Node.js and npm][].
@@ -228,6 +310,7 @@ Regardless of whether you use threading: you may need web server customizations 
 ```bash
 node integration-test/index.mjs   # needs the deluxe and compat builds (the particle tests run on both)
 node integration-test/double.mjs  # needs the double precision builds
+node integration-test/alloc.mjs   # JS garbage per call of the zero-garbage helpers vs their allocating equivalents
 ```
 
 ## Release
