@@ -279,10 +279,12 @@ for PRECISION in single double; do
   done
 done
 
-# e.g. major | minor | patch, see https://docs.npmjs.com/cli/v10/commands/npm-version
+# e.g. major | minor | patch, see https://docs.npmjs.com/cli/v11/commands/npm-version
 npm version minor
-npm publish
+npm stage publish
 ```
+
+Releases normally go through the `Build box2d3-wasm` GitHub workflow (`.github/workflows/build.yml`, action `stage`, mode `release`) on `main`. It publishes with npm trusted publishing (no token) as a *staged* version, which a maintainer approves with 2FA: `npm stage list box2d3-wasm`, then `npm stage approve <stage-id>` (or the "Staged Packages" tab on npmjs.com). The workflow reads the package name from `package.json`, so the same workflow stages liquidfun3-wasm from the `liquidfun` branch (tags `liquidfun3-wasm-v<version>`); box2d3-wasm keeps the `v<version>` tags.
 
 ## Upgrading to Box2D main (v3.3 development)
 

@@ -1,5 +1,11 @@
-# This workflow will run tests using node and then publish a package to GitHub Packages when a release is created
-# For more information see: https://docs.github.com/en/actions/publishing-packages/publishing-nodejs-packages
+# Builds and tests the package in box2d3-wasm/, then packs it (an artifact) or stages a release on npm.
+#
+# The same workflow serves both release streams; box2d3-wasm/package.json's name decides which one:
+#   box2d3-wasm      from branch main,      tags v<version>, triggers the gh-pages update
+#   liquidfun3-wasm  from branch liquidfun, tags liquidfun3-wasm-v<version>
+#
+# Releases use npm trusted publishing (OIDC, no token) and staged publishing: the run stages the
+# version, and a maintainer approves it with 2FA (npm stage approve, or npmjs.com "Staged Packages").
 
 name: Build box2d3-wasm
 
@@ -20,16 +26,21 @@ on:
         type: choice
         options:
           - pack
-          - publish
+          - stage
         default: pack
       version_type:
-        description: '[if publish] Version bump'
+        description: '[if stage] Version bump'
         required: true
         type: choice
         options:
           - major
           - minor
           - patch
+      allow_any_branch:
+        description: '[if stage] Allow staging from a branch other than the package''s release branch'
+        required: false
+        type: boolean
+        default: false
 
 env:
   EM_VERSION: 6.0.13
@@ -38,22 +49,64 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    # Only use release environment if we're publishing
-    environment: ${{ (github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release') && 'release' || '' }}
+    # Only use release environment if we're staging a release
+    environment: ${{ (github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release') && 'release' || '' }}
     permissions:
-      contents: write  # this permission is only exercised in mode == 'release'
-      id-token: write  # for npm publish --provenance # https://docs.npmjs.com/generating-provenance-statements
+      contents: write  # version commit and tag; only exercised when staging
+      id-token: write  # npm trusted publishing (OIDC) and provenance
       actions: write   # for triggering other workflows
     steps:
       - name: validate inputs
         run: |
-          if [ "${{ github.event.inputs.action }}" = "publish" ] && [ "${{ github.event.inputs.mode }}" != "release" ]; then
-            echo "::error::Publish action is only allowed in release mode"
+          if [ "${{ github.event.inputs.action }}" = "stage" ] && [ "${{ github.event.inputs.mode }}" != "release" ]; then
+            echo "::error::Stage action is only allowed in release mode"
             exit 1
           fi
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: identify package
+        id: pkg
+        working-directory: box2d3-wasm
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          case "$NAME" in
+            box2d3-wasm)
+              RELEASE_BRANCH=main
+              TAG_PREFIX=v
+              ;;
+            liquidfun3-wasm)
+              RELEASE_BRANCH=liquidfun
+              TAG_PREFIX=liquidfun3-wasm-v
+              ;;
+            *)
+              echo "::error::Unknown package name '$NAME' in box2d3-wasm/package.json"
+              exit 1
+              ;;
+          esac
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "release_branch=$RELEASE_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "tag_prefix=$TAG_PREFIX" >> "$GITHUB_OUTPUT"
+          echo "Package $NAME, released from branch $RELEASE_BRANCH with tags ${TAG_PREFIX}<version>"
+      - name: check release branch
+        if: github.event.inputs.action == 'stage'
+        env:
+          NAME: ${{ steps.pkg.outputs.name }}
+          RELEASE_BRANCH: ${{ steps.pkg.outputs.release_branch }}
+          ALLOW_ANY_BRANCH: ${{ github.event.inputs.allow_any_branch }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != branch ]; then
+            echo "::error::Releases must run on a branch, not $GITHUB_REF_TYPE $GITHUB_REF_NAME"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_NAME" != "$RELEASE_BRANCH" ]; then
+            if [ "$ALLOW_ANY_BRANCH" = true ]; then
+              echo "::warning::Staging $NAME from branch $GITHUB_REF_NAME instead of $RELEASE_BRANCH (allow_any_branch)"
+            else
+              echo "::error::$NAME is released from branch $RELEASE_BRANCH, but this run is on $GITHUB_REF_NAME. Run it on $RELEASE_BRANCH, or set allow_any_branch to override."
+              exit 1
+            fi
+          fi
       - name: setup cache
         id: cache-system-libraries
         uses: actions/cache@v4
@@ -64,10 +117,16 @@ jobs:
         with:
           version: ${{env.EM_VERSION}}
           actions-cache-folder: ${{env.EM_CACHE_FOLDER}}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 24
           registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      # npm stage needs npm 11.15.0+ (and Node 22.14+); trusted publishing (OIDC) needs npm 11.5.1+
+      - name: update npm
+        run: |
+          npm install -g npm@latest
+          npm --version
       - name: install global deps
         run: npm i -g typescript@7 yarn
       - name: install local deps
@@ -135,16 +194,16 @@ jobs:
         if: github.event.inputs.action == 'pack'
         uses: actions/upload-artifact@v4
         with:
-          name: box2d3-wasm-${{ steps.pack_version.outputs.version }}-${{ github.event.inputs.mode }}
+          name: ${{ steps.pkg.outputs.name }}-${{ steps.pack_version.outputs.version }}-${{ github.event.inputs.mode }}
           path: box2d3-wasm/*.tgz
       - name: configure git
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
       - name: version and tag
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
         id: versioning
         working-directory: box2d3-wasm
         # we use --no-git-tag-version because npm version can't use git from a subdirectory of a repository(?) https://github.com/npm/cli/issues/2010
@@ -154,31 +213,60 @@ jobs:
           NEW_VERSION=${NEW_VERSION#v}
           echo "version=${NEW_VERSION}" >> $GITHUB_OUTPUT
       - name: commit updated version
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
         working-directory: box2d3-wasm
         run: |
           git add package.json package-lock.json
-          git commit -m "box2d3-wasm v${{ steps.versioning.outputs.version }} [skip ci]"
+          git commit -m "${{ steps.pkg.outputs.name }} v${{ steps.versioning.outputs.version }} [skip ci]"
       - name: tag updated version
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
-        working-directory: box2d3-wasm
-        run: git tag "v${{ steps.versioning.outputs.version }}"
-      - name: publish to npm
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
-        working-directory: box2d3-wasm
-        run: npm publish --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NODE_AUTH_TOKEN }}
-      - name: push box2d3-wasm changes
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
+        id: tag
         working-directory: box2d3-wasm
         run: |
-          echo "Pushing commits and tags..."
-          git push || { echo "Push failed"; exit 1; }
-          git push --tags || { echo "Push tags failed"; exit 1; }
+          TAG="${{ steps.pkg.outputs.tag_prefix }}${{ steps.versioning.outputs.version }}"
+          git tag "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      # Trusted publishing: npm exchanges the job's OIDC token (id-token: write) for a short-lived
+      # publish credential; no NODE_AUTH_TOKEN. The version is staged, not public, until approved.
+      - name: stage on npm
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
+        working-directory: box2d3-wasm
+        run: npm stage publish --provenance
+      - name: summary
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
+        env:
+          NAME: ${{ steps.pkg.outputs.name }}
+          VERSION: ${{ steps.versioning.outputs.version }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          {
+            echo "## $NAME@$VERSION is STAGED, not published"
+            echo
+            echo "It must be approved by a maintainer with 2FA before it is public:"
+            echo
+            echo '```bash'
+            echo "npm stage list $NAME"
+            echo "npm stage approve <stage-id>"
+            echo '```'
+            echo
+            echo "or approve it in the \"Staged Packages\" tab of the package on npmjs.com."
+            echo
+            echo "The next step pushes the version commit to \`$GITHUB_REF_NAME\` and the tag \`$TAG\`. If you reject the staged version"
+            echo "(\`npm stage reject <stage-id>\`), delete the tag (\`git push origin :refs/tags/$TAG\`) and revert the version commit,"
+            echo "or leave them and stage the next version."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: push version commit and tag
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release'
+        working-directory: box2d3-wasm
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          echo "Pushing the version commit to $GITHUB_REF_NAME and tag $TAG..."
+          git push origin "HEAD:refs/heads/$GITHUB_REF_NAME" || { echo "Push failed"; exit 1; }
+          git push origin "refs/tags/$TAG" || { echo "Push tag failed"; exit 1; }
           echo "Done!"
       - name: trigger update-gh-pages workflow
-        if: github.event.inputs.action == 'publish' && github.event.inputs.mode == 'release'
+        if: github.event.inputs.action == 'stage' && github.event.inputs.mode == 'release' && steps.pkg.outputs.name == 'box2d3-wasm'
         uses: peter-evans/repository-dispatch@v3
         with:
           event-type: box2d3-wasm-released
