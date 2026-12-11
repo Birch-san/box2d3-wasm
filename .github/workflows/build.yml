@@ -43,7 +43,7 @@ on:
         default: false
 
 env:
-  EM_VERSION: 6.0.13
+  EM_VERSION: 7.0.5
   EM_CACHE_FOLDER: 'emsdk-cache'
 
 jobs:
