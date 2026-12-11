@@ -1,5 +1,5 @@
 /**
- * Double precision (large world) build of box2d3-wasm: b2Pos and b2WorldTransform hold double
+ * Double precision (large world) build of liquidfun3-wasm: b2Pos and b2WorldTransform hold double
  * precision positions, so worlds can extend far beyond what single precision allows.
  * @import { MainModule, ModuleOptions } from './deluxe-double/Box2D.deluxe-double'
  * @param {ModuleOptions} options

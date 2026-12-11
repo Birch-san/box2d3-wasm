@@ -1,5 +1,5 @@
 // these typings are provided in case you wish to bypass the NodeJS module specifier
-// (i.e. 'box2d3-wasm') and import the entrypoint directly.
+// (i.e. 'liquidfun3-wasm') and import the entrypoint directly.
 import type { MainModule, ModuleOptions } from './deluxe/Box2D.deluxe.js';
 export type * from './deluxe/Box2D.deluxe.js';
 export type {
@@ -10,7 +10,7 @@ export type {
 
 /**
  * In single precision Box2D's large world types are aliases of the regular ones, so they are exposed
- * under both names. This lets the same code run against the double precision build (box2d3-wasm/double).
+ * under both names. This lets the same code run against the double precision build (liquidfun3-wasm/double).
  */
 export type Box2DModule = MainModule & {
   b2Pos: MainModule['b2Vec2'];
