@@ -159,6 +159,7 @@ em++ -lembind \
 "$CSRC_DIR/glue.cpp" \
 "$CSRC_DIR/threading.cpp" \
 "$CSRC_DIR/debugDraw.cpp" \
+"$CSRC_DIR/hotpaths.cpp" \
 "$ENKITS_DIR/src/TaskScheduler.cpp" \
 "$CMAKEBUILD_DIR/box2d/src/$LIBARCHIVE" \
 -I "$BOX2D_DIR/include" \
@@ -177,18 +178,23 @@ set -x
 cp "$ES_FILE" "$ES_PRECURSOR"
 cp "$ES_TSD" "$ES_TSD_PRECURSOR"
 
+# allocation free embind property accessors (all flavours)
+ES_EMBIND_PATCHED="$ES_DIR/$BASENAME.embind.mjs"
+awk -f "$DIR/modify_emscripten_mjs.embind.awk" "$ES_PRECURSOR" > "$ES_EMBIND_PATCHED"
 case "$FLAVOUR" in
   compat)
-    # all of our text replacements are just for disabling/tuning deluxe functionality. compat flavour doesn't need any text replacements.
+    # the other text replacements are just for disabling/tuning deluxe functionality. compat flavour doesn't need them.
+    mv "$ES_EMBIND_PATCHED" "$ES_FILE"
     ;;
   deluxe)
     awk -f "$DIR/modify_emscripten_mjs.$FLAVOUR.awk" \
     -v module_arg_template="$BUILD_DIR/module-arg.template.mjs" \
     -v allocate_unused_worker_template="$BUILD_DIR/allocate-unused-worker.template.mjs" \
-    "$ES_PRECURSOR" > "$ES_FILE"
+    "$ES_EMBIND_PATCHED" > "$ES_FILE"
+    rm "$ES_EMBIND_PATCHED"
     ;;
 esac
-awk -f "$DIR/modify_emscripten_dts.awk" -v template="$BUILD_DIR/Box2D.template.d.ts" "$ES_TSD_PRECURSOR" > "$ES_TSD"
+awk -f "$DIR/modify_emscripten_dts.awk" -v template="$BUILD_DIR/Box2D.template.d.ts" -v docs="$BUILD_DIR/Box2D.docs.template.txt" "$ES_TSD_PRECURSOR" > "$ES_TSD"
 
 { set +x; } 2>/dev/null
 >&2 echo -e "${Green}Successfully built $ES_DIR/$BASENAME.{js,wasm}${NC}\n"

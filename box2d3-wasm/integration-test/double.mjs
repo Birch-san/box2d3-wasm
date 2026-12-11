@@ -1,5 +1,6 @@
 import { strict as assert } from 'assert';
 import Box2DFactory from '../build/dist/es/entry-double.mjs';
+import { testHotPaths } from './hotpaths.mjs';
 
 const b2 = await Box2DFactory({ pthreadCount: 0 });
 assert(b2.b2IsDoublePrecision());
@@ -44,3 +45,12 @@ b2.b2DestroyWorld(worldId);
 for (const value of [origin, worldDef, bodyDef, shapeDef, box, transform, target,
   position, rayOrigin, translation, filter, ray, commands]) value.delete();
 console.log('👍 double precision: positions, transforms, queries and draw buffer');
+
+// Zero-garbage helpers against their allocating equivalents, far from the origin, in both double flavours
+testHotPaths(b2, 'double precision (entry-double)', 1.0e7);
+{
+  const { default: CompatDoubleFactory } = await import('../build/dist/es/compat-double/Box2D.compat-double.mjs');
+  const compatDouble = await CompatDoubleFactory();
+  assert(compatDouble.b2IsDoublePrecision());
+  testHotPaths(compatDouble, 'compat-double', 1.0e7);
+}

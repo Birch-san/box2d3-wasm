@@ -64,7 +64,7 @@ export default class FootSensor extends Sample{
 		{
 			const bodyDef = b2DefaultBodyDef();
 			bodyDef.type = b2BodyType.b2_dynamicBody;
-			bodyDef.motionLocks.angularZ = true;
+			bodyDef.fixedRotation = true;
 			bodyDef.position.Set(0.0, 1.0);
 			this.m_playerId = b2CreateBody( this.m_worldId, bodyDef );
 			const shapeDef = b2DefaultShapeDef();

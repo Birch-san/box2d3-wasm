@@ -53,11 +53,13 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
       - name: wait for the specified box2d3-wasm to become available
-        # another timeout in case uhh I dunno like npm view being unexpectedly slow or whatever. probably overkill
-        timeout-minutes: 6
+        # build.yml stages releases: the version only becomes available once a maintainer approves it
+        # (npm stage approve), so wait up to 3 hours. If this times out, run this workflow manually with
+        # the version after approving.
+        timeout-minutes: 185
         env:
-          MAX_ATTEMPTS: 30
-          DELAY: 10
+          MAX_ATTEMPTS: 180
+          DELAY: 60
           VERSION: ${{ steps.get_version.outputs.version }}
         run: |
           for ((i=1; i<=$MAX_ATTEMPTS; i++)); do
