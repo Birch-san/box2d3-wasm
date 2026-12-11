@@ -4,6 +4,7 @@
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include <malloc.h>
+#include "particles.h"
 
 using namespace emscripten;
 using namespace b2;
@@ -461,6 +462,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("enqueueCount", &b2Counters::enqueueCount)
         .property("awakeContactCount", &b2Counters::awakeContactCount)
         .property("recycledContactCount", &b2Counters::recycledContactCount)
+        .property("particleCount", &b2Counters::particleCount)
         .function("GetColorCount", +[](const b2Counters& self, int index) -> int {
             if (index < 0 || index >= B2_GRAPH_COLOR_COUNT) {
                 return 0;  // Return 0 for out of bounds
@@ -594,6 +596,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("bullets", &b2Profile::bullets)
         .property("sleepIslands", &b2Profile::sleepIslands)
         .property("sensors", &b2Profile::sensors)
+        .property("particles", &b2Profile::particles)
         ;
 
     value_object<b2TreeStats>("b2TreeStats")
@@ -667,6 +670,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .value("b2_taskFinalize", b2_taskFinalize)
         .value("b2_taskContinuous", b2_taskContinuous)
         .value("b2_taskSensors", b2_taskSensors)
+        .value("b2_taskParticles", b2_taskParticles)
         .value("b2_taskTypeCount", b2_taskTypeCount)
         ;
 
@@ -750,6 +754,8 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
             return body;
         }, allow_raw_pointers())
         .function("Draw", &b2::World::Draw)
+        // Returns an owning ParticleSystem (see particles.cpp).
+        .function("CreateParticleSystem", &JsParticleSystem::Create, allow_raw_pointers())
         ;
 
     // ------------------------------------------------------------------------
@@ -1719,6 +1725,7 @@ EMSCRIPTEN_BINDINGS(box2dcpp) {
         .property("drawContactForces", &b2DebugDraw::drawContactForces)
         .property("drawFrictionForces", &b2DebugDraw::drawFrictionForces)
         .property("drawIslands", &b2DebugDraw::drawIslands)
+        .property("drawParticles", &b2DebugDraw::drawParticles)
     ;
 
     function("b2DefaultDebugDraw", &b2DefaultDebugDraw);

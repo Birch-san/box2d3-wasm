@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = {
 	drawContactForces: false,
 	drawFrictionForces: false,
 	drawIslands: false,
+	drawParticles: true,
 	maxFrameTime: 1000 / 60,
 	hertz: 60,
 	pause: false,

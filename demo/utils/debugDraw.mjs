@@ -1,3 +1,6 @@
+// particle colors are drawn in buckets of 5 bits per channel
+const PARTICLE_BUCKETS = 1 << 15;
+
 const defaultDebugDrawOptions = {
     pixelToMeters: 32,
     autoHD: true,
@@ -30,6 +33,14 @@ export default class DebugDrawRenderer {
         this.colorCache[0.5] = this.initializeColorCache(0.5);
 
         this.debugMemory = debugMemory;
+
+        // scratch buffers for sorting particles into color buckets (5 bits per channel)
+        this.particleBucketStart = new Int32Array(PARTICLE_BUCKETS + 1);
+        this.particleOrder = new Int32Array(0);
+        this.particleBucketOf = new Int32Array(0);
+        this.particleBucketStyles = new Array(PARTICLE_BUCKETS);
+        // number of particles drawn in the last frame
+        this.drawnParticleCount = 0;
     }
 
     initializeColorCache(alpha = 1.0) {
@@ -254,6 +265,76 @@ export default class DebugDrawRenderer {
         }
 
         this.restoreCanvas();
+    }
+
+    // Particles are drawn from two typed array views over all particles of the frame (positions
+    // relative to the draw origin, and RGBA colors). One fill per color bucket keeps Canvas2D fast
+    // with thousands of particles.
+    processParticles() {
+        const buffer = this.debugDrawCommandBuffer;
+        const batchCount = buffer.GetParticleBatchCount();
+        this.drawnParticleCount = buffer.GetParticleCount();
+        if (batchCount === 0) return;
+
+        // the views alias wasm memory and stay valid until the next draw or ClearCommands
+        const positions = buffer.GetParticlePositions();
+        const colors = buffer.GetParticleColors();
+
+        this.prepareCanvas(true);
+        for (let i = 0; i < batchCount; i++) {
+            const { start, count, radius } = buffer.GetParticleBatch(i);
+            this.drawParticles(positions, colors, start, count, radius);
+        }
+        this.restoreCanvas();
+    }
+
+    drawParticles(positions, colors, start, count, radius) {
+        if (this.particleOrder.length < count) {
+            this.particleOrder = new Int32Array(count * 2);
+            this.particleBucketOf = new Int32Array(count * 2);
+        }
+        const bucketStart = this.particleBucketStart;
+        const order = this.particleOrder;
+        const bucketOf = this.particleBucketOf;
+        bucketStart.fill(0);
+
+        // counting sort of the particles by quantized color
+        for (let i = 0; i < count; i++) {
+            const c = 4 * (start + i);
+            const bucket = ((colors[c] >> 3) << 10) | ((colors[c + 1] >> 3) << 5) | (colors[c + 2] >> 3);
+            bucketOf[i] = bucket;
+            bucketStart[bucket + 1]++;
+        }
+        for (let b = 0; b < PARTICLE_BUCKETS; b++) {
+            bucketStart[b + 1] += bucketStart[b];
+        }
+        for (let i = 0; i < count; i++) {
+            order[bucketStart[bucketOf[i]]++] = i;
+        }
+        // bucketStart[b] is now the end of bucket b
+        const ctx = this.ctx;
+        // small particles (radius under 5 px) are drawn as squares, which is about 3x cheaper than arcs
+        const squares = radius * this.finalScale < 5;
+        let begin = 0;
+        for (let b = 0; b < PARTICLE_BUCKETS; b++) {
+            const end = bucketStart[b];
+            if (end === begin) continue;
+            ctx.beginPath();
+            for (let k = begin; k < end; k++) {
+                const p = 2 * (start + order[k]);
+                const x = positions[p];
+                const y = positions[p + 1];
+                if (squares) {
+                    ctx.rect(x - radius, y - radius, 2 * radius, 2 * radius);
+                } else {
+                    ctx.moveTo(x + radius, y);
+                    ctx.arc(x, y, radius, 0, 2 * Math.PI);
+                }
+            }
+            ctx.fillStyle = this.particleBucketStyles[b] ??= `rgb(${((b >> 10) << 3) | 4},${(((b >> 5) & 31) << 3) | 4},${((b & 31) << 3) | 4})`;
+            ctx.fill();
+            begin = end;
+        }
     }
 
     toMB = (bytes) => (bytes / 1048576).toFixed(4);
@@ -587,6 +668,7 @@ export default class DebugDrawRenderer {
         const commandsSize = this.debugDrawCommandBuffer.GetCommandsSize();
         const commandStride = this.debugDrawCommandBuffer.GetCommandStride();
         this.processCommands(commandsPtr, commandsSize, commandStride);
+        this.processParticles();
         this.debugDrawCommandBuffer.ClearCommands();
 
         if(this.debugMemory) this.drawMemoryUsage();

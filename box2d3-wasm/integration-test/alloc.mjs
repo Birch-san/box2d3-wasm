@@ -25,7 +25,7 @@ const LIMIT = 1.0;
 // setup(context), called once the world is built, which returns { cases, coldCases } in the format of the
 // tables below. context: { b2, worldId, far, Pos, out, o, r, heap, views }, where heap.f64 / heap.f32 are
 // the current heap views (views() refreshes them).
-const extensions = [];
+const extensions = [await import('./alloc_particles.mjs')];
 const flavours = process.argv.slice(2);
 const all = ['deluxe', 'compat', 'deluxe-double', 'compat-double'];
 const selected = (flavours.length ? flavours : all)

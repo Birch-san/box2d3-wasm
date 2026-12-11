@@ -159,7 +159,9 @@ em++ -lembind \
 "$CSRC_DIR/glue.cpp" \
 "$CSRC_DIR/threading.cpp" \
 "$CSRC_DIR/debugDraw.cpp" \
+"$CSRC_DIR/particles.cpp" \
 "$CSRC_DIR/hotpaths.cpp" \
+"$CSRC_DIR/hotpaths_particles.cpp" \
 "$ENKITS_DIR/src/TaskScheduler.cpp" \
 "$CMAKEBUILD_DIR/box2d/src/$LIBARCHIVE" \
 -I "$BOX2D_DIR/include" \
