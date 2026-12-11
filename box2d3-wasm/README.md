@@ -126,6 +126,22 @@ gl.bufferSubData(gl.ARRAY_BUFFER, 0, positions);                 // no copy on t
 
 **Lifetimes and limits.** `b2ParticleDef.lifetime` and `b2ParticleGroupDef.lifetime` give particles a finite lifetime. `b2ParticleSystemDef.maxCount` with `destroyByAge` keeps the newest particles. As in LiquidFun, the maximum count limits the particle buffer capacity, so set it in the definition (or before creating particles) rather than lowering it later.
 
+**Gum and mud** (not LiquidFun features). `b2_gumParticle` particles bond to the gum particles they touch: the bonds are springs whose rest length creeps toward their current length (plastic), that break when stretched past `gumBreakStretch` times their rest length and that re-form wherever gum touches gum. Gum therefore stretches into strings that thin and snap, stays deformed, and fuses with other gum. Groups created with the gum flag are pre-bonded. `b2_adhesiveParticle` particles stick to the shapes they touch with a bounded force (`adhesionStrength`, m/s² per particle; the reaction goes to dynamic bodies) and peel off when pulled harder; alone it makes mud, with gum it makes chewing gum that sticks to ceilings, walls and moving bodies. Tuning (`b2ParticleSystemDef` fields, each with `b2ParticleSystem_Set*/Get*`): `gumStrength` (0.25), `gumBreakStretch` (2.5), `gumPlasticity` (2 per second), `gumMaxBonds` (8), `gumBondDistance` (1.1 diameters), `adhesionStrength` (200). To draw the strings, `b2ParticleSystem_GetGumBonds(systemId)` is a zero copy `Int32Array` of `B2_PARTICLE_PAIR_WORDS` = 5 words per bond (`indexA, indexB, flags, strength, restLength`; the endpoints are particle indices into the positions view), with `b2ParticleSystem_GetGumBondCount` and `b2ParticleSystem_GetGumBond(systemId, i)`; `b2ParticleSystem_GetBufferOffsets` reports it in the `gumBonds` / `gumBondCount` slots. Gum and adhesion cost nothing while no particle has the flags.
+
+```js
+const { b2_gumParticle, b2_adhesiveParticle, b2_viscousParticle } = box2d.b2ParticleFlag;
+groupDef.flags = b2_gumParticle | b2_adhesiveParticle;     // chewing gum
+// groupDef.flags = b2_adhesiveParticle | b2_viscousParticle; // mud
+
+const bonds = box2d.b2ParticleSystem_GetGumBonds(systemId); // after each step
+const positions = box2d.b2ParticleSystem_GetPositions(systemId);
+for (let k = 0; k < bonds.length; k += box2d.B2_PARTICLE_PAIR_WORDS) {
+  const a = bonds[k], b = bonds[k + 1];
+  ctx.moveTo(positions[2 * a], positions[2 * a + 1]);
+  ctx.lineTo(positions[2 * b], positions[2 * b + 1]);
+}
+```
+
 **Threads.** The particle step runs in Box2D's task system (`b2_taskParticles`) and is deterministic: `b2CreateThreadedWorld` with a `TaskSystem`, a single threaded world, the pull model (`b2World_BeginStep`) and the `compat` build give bit identical particles. Particle coordinates are floats relative to `b2ParticleSystemDef.origin`, a `b2Pos`, so particles work far from the origin with the double precision build. `b2Profile.particles` and `b2Counters.particleCount` report the particle step.
 
 **Ownership.** Like `Body`, the class API's `ParticleSystem` and `ParticleGroup` objects destroy their Box2D object when you `.delete()` them, unless Box2D already destroyed it (destroying the world destroys its systems; `b2JoinParticleGroups` destroys the second group; an empty group is destroyed unless it has `b2_particleGroupCanBeEmpty`). Methods that return other systems or groups return ids, for use with the C style functions.

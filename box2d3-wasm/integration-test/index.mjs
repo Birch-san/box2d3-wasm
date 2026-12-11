@@ -1074,6 +1074,161 @@ runParticleTests(compat, 'compat');
   console.log(`👍 particles: identical positions with 3 enkiTS workers, single threaded, pull model and the compat build (hash ${expected.positions.toString(16)})`);
 })();
 
+// Gum (breakable, plastic, re-forming bonds) and adhesion to bodies
+const runGumTests = (b2, label) => {
+  const { b2_gumParticle, b2_adhesiveParticle, b2_waterParticle } = b2.b2ParticleFlag;
+  assert.equal(b2_gumParticle, 1 << 18);
+  assert.equal(b2_adhesiveParticle, 1 << 19);
+
+  const def = b2.b2DefaultParticleSystemDef();
+  assert.equal(def.gumStrength, Math.fround(0.25));
+  assert.equal(def.gumMaxBonds, 8);
+  assert.equal(def.adhesionStrength, 200);
+  assert(def.gumBreakStretch > 1 && def.gumPlasticity > 0 && def.gumBondDistance > 1);
+  def.delete();
+
+  // A gum + adhesive blob under the ceiling of a box hangs; pulled hard it peels off
+  const worldId = b2.b2CreateWorld(b2.b2DefaultWorldDef());
+  createContainer(b2, worldId, 1, 2);
+  const radius = 0.05;
+  const systemId = createSystem(b2, worldId, radius, (d) => { d.gumPlasticity = 2.5; });
+  assert.equal(b2.b2ParticleSystem_GetGumPlasticity(systemId), 2.5);
+  const blobId = createBoxGroup(b2, systemId, 0, 1.81, 0.25, 0.15, b2_gumParticle | b2_adhesiveParticle);
+  createBoxGroup(b2, systemId, 0, 0.3, 0.3, 0.2, b2_waterParticle);
+  const gumCount = b2.b2ParticleGroup_GetParticleCount(blobId);
+
+  // Pre-bonded at creation: a zero copy view of 5 words per bond (indexA, indexB, flags, strength, rest)
+  const checkBonds = () => {
+    const bondCount = b2.b2ParticleSystem_GetGumBondCount(systemId);
+    const bonds = b2.b2ParticleSystem_GetGumBonds(systemId);
+    assert.equal(bonds.length, b2.B2_PARTICLE_PAIR_WORDS * bondCount);
+    const floats = new Float32Array(bonds.buffer, bonds.byteOffset, bonds.length);
+    const count = b2.b2ParticleSystem_GetParticleCount(systemId);
+    for (let k = 0; k < bondCount; ++k) {
+      const a = bonds[5 * k], b = bonds[5 * k + 1];
+      assert(0 <= a && a < b && b < count, `bond ${k} endpoints ${a} ${b}`);
+      assert(bonds[5 * k + 2] & b2_gumParticle);
+      const rest = floats[5 * k + 4];
+      assert(rest >= 0.5 * 2 * radius * 0.999 && rest <= 1.5 * 2 * radius * 1.001, `rest length ${rest}`);
+    }
+    return bondCount;
+  };
+  const initialBonds = checkBonds();
+  assert(initialBonds > 2 * gumCount, `expected the lattice neighbours to bond: ${initialBonds} bonds, ${gumCount} particles`);
+  const first = b2.b2ParticleSystem_GetGumBond(systemId, 0);
+  assert(first.indexA < first.indexB && first.distance > 0);
+  assert.equal(b2.b2ParticleSystem_GetGumBond(systemId, initialBonds), null);
+
+  for (let i = 0; i < 120; ++i) b2.b2World_Step(worldId, timeStep, subStepCount);
+  const hangY = b2.b2ParticleGroup_GetCenter(blobId).y;
+  assert(hangY > 1.5, `the gum blob should hang from the ceiling, center at ${hangY}`);
+  assert(checkBonds() > 0);
+
+  // the offsets helper reports the same buffer
+  const offsetsPtr = b2._malloc(4 * b2.b2ParticleBufferSlot.slotCount);
+  b2.b2ParticleSystem_GetBufferOffsets(systemId, offsetsPtr, 0);
+  const offsets = new Int32Array(b2.HEAPU8.buffer, offsetsPtr, b2.b2ParticleBufferSlot.slotCount);
+  const view = b2.b2ParticleSystem_GetGumBonds(systemId);
+  assert.equal(offsets[b2.b2ParticleBufferSlot.gumBondCount], b2.b2ParticleSystem_GetGumBondCount(systemId));
+  assert.equal(offsets[b2.b2ParticleBufferSlot.gumBonds], view.byteOffset);
+  b2._free(offsetsPtr);
+
+  // 7 g extra pull peels it off (7 particles touch, 35 hang)
+  for (let i = 0; i < 60; ++i) {
+    const mass = b2.b2ParticleGroup_GetMass(blobId);
+    const force = new b2.b2Vec2(0, -60 * mass);
+    b2.b2ParticleGroup_ApplyForce(blobId, force);
+    force.delete();
+    b2.b2World_Step(worldId, timeStep, subStepCount);
+  }
+  const peelY = b2.b2ParticleGroup_GetCenter(blobId).y;
+  assert(peelY < 1.0, `pulled hard, the blob should peel off: center at ${peelY}`);
+
+  // setters and the class API
+  b2.b2ParticleSystem_SetGumMaxBonds(systemId, 100);
+  assert.equal(b2.b2ParticleSystem_GetGumMaxBonds(systemId), 16);
+  b2.b2ParticleSystem_SetAdhesionStrength(systemId, 50);
+  assert.equal(b2.b2ParticleSystem_GetAdhesionStrength(systemId), 50);
+  b2.b2DestroyWorld(worldId);
+
+  const world = new b2.World(b2.b2DefaultWorldDef());
+  const systemDef = b2.b2DefaultParticleSystemDef();
+  systemDef.radius = 0.05;
+  systemDef.gumBreakStretch = 3;
+  const system = world.CreateParticleSystem(systemDef);
+  systemDef.delete();
+  assert.equal(system.GetGumBreakStretch(), 3);
+  system.SetGumStrength(0.3);
+  assert.equal(system.GetGumStrength(), Math.fround(0.3));
+  createBoxGroup(b2, system.GetId(), 0, 0, 0.2, 0.2, b2_gumParticle);
+  assert(system.GetGumBondCount() > 0);
+  assert.equal(system.GetGumBonds().length, 5 * system.GetGumBondCount());
+  assert(system.GetGumBond(0).indexA >= 0);
+  world.Destroy();
+  system.delete();
+  console.log(`👍 ${label} gum: ${initialBonds} bonds at creation, the blob hangs at y = ${hangY.toFixed(3)} and peels off when pulled (${peelY.toFixed(2)}), bond views and class API`);
+};
+
+runGumTests(box2d, 'deluxe');
+runGumTests(compat, 'compat');
+
+// Gum and adhesion: identical results with the enkiTS task system, single threaded, the pull model and
+// the compat build
+(() => {
+  const steps = 150;
+  const { b2_gumParticle, b2_adhesiveParticle, b2_viscousParticle, b2_waterParticle } = box2d.b2ParticleFlag;
+  const build = (b2, createWorld) => {
+    const worldId = createWorld();
+    createContainer(b2, worldId, 2, 3);
+    const systemId = createSystem(b2, worldId, 0.03);
+    createBoxGroup(b2, systemId, -1, 2.7, 0.6, 0.25, b2_gumParticle | b2_adhesiveParticle, 0, (d) => d.linearVelocity.Set(0, 2));
+    createBoxGroup(b2, systemId, 0.5, 0.2, 0.8, 0.2, b2_gumParticle | b2_adhesiveParticle);
+    createBoxGroup(b2, systemId, 1.5, 1.5, 0.3, 0.6, b2_adhesiveParticle | b2_viscousParticle, 0, (d) => d.linearVelocity.Set(3, 0));
+    createBoxGroup(b2, systemId, -1.2, 0.5, 0.5, 0.5, b2_waterParticle);
+    createDynamicBox(b2, worldId, 0.5, 1.2, 0.3, 0.2, 2);
+    return { worldId, systemId };
+  };
+  const result = (b2, { worldId, systemId }) => ({
+    positions: hashBytes(b2.b2ParticleSystem_GetPositions(systemId)),
+    velocities: hashBytes(b2.b2ParticleSystem_GetVelocities(systemId)),
+    bonds: hashBytes(b2.b2ParticleSystem_GetGumBonds(systemId)),
+    bondCount: b2.b2ParticleSystem_GetGumBondCount(systemId),
+    bodies: b2.b2World_GetStateHash(worldId),
+  });
+
+  const single = build(box2d, () => box2d.b2CreateWorld(box2d.b2DefaultWorldDef()));
+  for (let i = 0; i < steps; ++i) box2d.b2World_Step(single.worldId, timeStep, subStepCount);
+
+  const taskSystem = new box2d.TaskSystem(3);
+  const threaded = build(box2d, () => box2d.b2CreateThreadedWorld(box2d.b2DefaultWorldDef(), taskSystem));
+  for (let i = 0; i < steps; ++i) {
+    box2d.b2World_Step(threaded.worldId, timeStep, subStepCount);
+    taskSystem.ClearTasks();
+  }
+
+  const pull = build(box2d, () => box2d.b2CreateWorld(box2d.b2DefaultWorldDef()));
+  for (let i = 0; i < steps; ++i) {
+    for (let batch = box2d.b2World_BeginStep(pull.worldId, timeStep, subStepCount); batch.count > 0; batch = box2d.b2World_ContinueStep(pull.worldId)) {
+      batch.RunAll();
+      batch.delete();
+    }
+  }
+
+  const compatWorld = build(compat, () => compat.b2CreateWorld(compat.b2DefaultWorldDef()));
+  for (let i = 0; i < steps; ++i) compat.b2World_Step(compatWorld.worldId, timeStep, subStepCount);
+
+  const expected = result(box2d, single);
+  assert(expected.bondCount > 500, `expected gum bonds, got ${expected.bondCount}`);
+  assert.deepEqual(result(box2d, threaded), expected, 'threaded and single threaded gum differ');
+  assert.deepEqual(result(box2d, pull), expected, 'pull model and push model gum differ');
+  assert.deepEqual(result(compat, compatWorld), expected, 'the compat build (no SIMD) gum differs');
+
+  for (const { worldId } of [single, threaded, pull]) box2d.b2DestroyWorld(worldId);
+  compat.b2DestroyWorld(compatWorld.worldId);
+  taskSystem.delete();
+  console.log(`👍 gum and adhesion: identical with 3 enkiTS workers, single threaded, pull model and the compat build (hash ${expected.positions.toString(16)}, ${expected.bondCount} bonds)`);
+})();
+
 // Zero-garbage helpers against their allocating equivalents (allocation is measured by alloc.mjs)
 testHotPaths(box2d, 'deluxe');
 testHotPaths(compat, 'compat');

@@ -130,6 +130,11 @@ Int32ArrayView pairsView(b2ParticleSystemId id) {
     return makeView<Int32ArrayView>(reinterpret_cast<const int32_t*>(b2ParticleSystem_GetPairs(id)),
         kPairWords * b2ParticleSystem_GetPairCount(id));
 }
+// Gum bonds: b2ParticlePair records like the pairs (distance is the rest length)
+Int32ArrayView gumBondsView(b2ParticleSystemId id) {
+    return makeView<Int32ArrayView>(reinterpret_cast<const int32_t*>(b2ParticleSystem_GetGumBonds(id)),
+        kPairWords * b2ParticleSystem_GetGumBondCount(id));
+}
 Int32ArrayView triadsView(b2ParticleSystemId id) {
     return makeView<Int32ArrayView>(reinterpret_cast<const int32_t*>(b2ParticleSystem_GetTriads(id)),
         kTriadWords * b2ParticleSystem_GetTriadCount(id));
@@ -167,9 +172,7 @@ ParticleBodyContactObject bodyContactAt(b2ParticleSystemId id, int index) {
     return ParticleBodyContactObject(result);
 }
 
-ParticlePairObject pairAt(b2ParticleSystemId id, int index) {
-    if (index < 0 || index >= b2ParticleSystem_GetPairCount(id)) return ParticlePairObject(val::null());
-    const b2ParticlePair& p = b2ParticleSystem_GetPairs(id)[index];
+ParticlePairObject pairObject(const b2ParticlePair& p) {
     val result = val::object();
     result.set("indexA", p.indexA);
     result.set("indexB", p.indexB);
@@ -177,6 +180,16 @@ ParticlePairObject pairAt(b2ParticleSystemId id, int index) {
     result.set("strength", p.strength);
     result.set("distance", p.distance);
     return ParticlePairObject(result);
+}
+
+ParticlePairObject pairAt(b2ParticleSystemId id, int index) {
+    if (index < 0 || index >= b2ParticleSystem_GetPairCount(id)) return ParticlePairObject(val::null());
+    return pairObject(b2ParticleSystem_GetPairs(id)[index]);
+}
+
+ParticlePairObject gumBondAt(b2ParticleSystemId id, int index) {
+    if (index < 0 || index >= b2ParticleSystem_GetGumBondCount(id)) return ParticlePairObject(val::null());
+    return pairObject(b2ParticleSystem_GetGumBonds(id)[index]);
 }
 
 ParticleTriadObject triadAt(b2ParticleSystemId id, int index) {
@@ -330,6 +343,8 @@ EMSCRIPTEN_BINDINGS(particles) {
         .value("b2_staticPressureParticle", b2_staticPressureParticle)
         .value("b2_reactiveParticle", b2_reactiveParticle)
         .value("b2_repulsiveParticle", b2_repulsiveParticle)
+        .value("b2_gumParticle", b2_gumParticle)
+        .value("b2_adhesiveParticle", b2_adhesiveParticle)
         ;
 
     enum_<b2ParticleGroupFlag>("b2ParticleGroupFlag", enum_value_type::number)
@@ -389,6 +404,12 @@ EMSCRIPTEN_BINDINGS(particles) {
         .property("destroyByAge", &b2ParticleSystemDef::destroyByAge)
         .property("maxCount", &b2ParticleSystemDef::maxCount)
         .property("strictContactCheck", &b2ParticleSystemDef::strictContactCheck)
+        .property("gumStrength", &b2ParticleSystemDef::gumStrength)
+        .property("gumBreakStretch", &b2ParticleSystemDef::gumBreakStretch)
+        .property("gumPlasticity", &b2ParticleSystemDef::gumPlasticity)
+        .property("gumMaxBonds", &b2ParticleSystemDef::gumMaxBonds)
+        .property("gumBondDistance", &b2ParticleSystemDef::gumBondDistance)
+        .property("adhesionStrength", &b2ParticleSystemDef::adhesionStrength)
         .property("iterationCount", &b2ParticleSystemDef::iterationCount)
         .property("filter", &b2ParticleSystemDef::filter, return_value_policy::reference())
         .property("userData",
@@ -499,6 +520,12 @@ EMSCRIPTEN_BINDINGS(particles) {
     B2_SYSTEM_PROPERTY(ColorMixingStrength);
     B2_SYSTEM_PROPERTY(StrictContactCheck);
     B2_SYSTEM_PROPERTY(DestructionByAge);
+    B2_SYSTEM_PROPERTY(GumStrength);
+    B2_SYSTEM_PROPERTY(GumBreakStretch);
+    B2_SYSTEM_PROPERTY(GumPlasticity);
+    B2_SYSTEM_PROPERTY(GumMaxBonds);
+    B2_SYSTEM_PROPERTY(GumBondDistance);
+    B2_SYSTEM_PROPERTY(AdhesionStrength);
     function("b2ParticleSystem_SetUserData", +[](b2ParticleSystemId id, double value) { b2ParticleSystem_SetUserData(id, numberToUserData(value)); });
     function("b2ParticleSystem_GetUserData", +[](b2ParticleSystemId id) { return userDataToNumber(b2ParticleSystem_GetUserData(id)); });
 
@@ -551,6 +578,11 @@ EMSCRIPTEN_BINDINGS(particles) {
     function("b2ParticleSystem_GetBodyContacts", &bodyContactsView);
     function("b2ParticleSystem_GetPairs", &pairsView);
     function("b2ParticleSystem_GetTriads", &triadsView);
+    // Gum bonds, B2_PARTICLE_PAIR_WORDS words each: indexA, indexB, flags, strength and distance (the
+    // rest length) as float32 bits. Read the endpoints at words 0 and 1 to draw gum strings.
+    function("b2ParticleSystem_GetGumBonds", &gumBondsView);
+    B2_SYSTEM_FN(GetGumBondCount);
+    function("b2ParticleSystem_GetGumBond", &gumBondAt);
     B2_SYSTEM_FN(GetContactCount);
     B2_SYSTEM_FN(GetBodyContactCount);
     B2_SYSTEM_FN(GetPairCount);
@@ -665,6 +697,22 @@ EMSCRIPTEN_BINDINGS(particles) {
         .function("GetStrictContactCheck", &ParticleSystem::GetStrictContactCheck)
         .function("SetDestructionByAge", &ParticleSystem::SetDestructionByAge)
         .function("GetDestructionByAge", &ParticleSystem::GetDestructionByAge)
+        // Gum and adhesion (not in the generated box2cpp interface yet)
+        .function("SetGumStrength", +[](JsParticleSystem& self, float value) { b2ParticleSystem_SetGumStrength(self.Handle(), value); })
+        .function("GetGumStrength", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetGumStrength(self.Handle()); })
+        .function("SetGumBreakStretch", +[](JsParticleSystem& self, float value) { b2ParticleSystem_SetGumBreakStretch(self.Handle(), value); })
+        .function("GetGumBreakStretch", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetGumBreakStretch(self.Handle()); })
+        .function("SetGumPlasticity", +[](JsParticleSystem& self, float value) { b2ParticleSystem_SetGumPlasticity(self.Handle(), value); })
+        .function("GetGumPlasticity", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetGumPlasticity(self.Handle()); })
+        .function("SetGumMaxBonds", +[](JsParticleSystem& self, int value) { b2ParticleSystem_SetGumMaxBonds(self.Handle(), value); })
+        .function("GetGumMaxBonds", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetGumMaxBonds(self.Handle()); })
+        .function("SetGumBondDistance", +[](JsParticleSystem& self, float value) { b2ParticleSystem_SetGumBondDistance(self.Handle(), value); })
+        .function("GetGumBondDistance", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetGumBondDistance(self.Handle()); })
+        .function("SetAdhesionStrength", +[](JsParticleSystem& self, float value) { b2ParticleSystem_SetAdhesionStrength(self.Handle(), value); })
+        .function("GetAdhesionStrength", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetAdhesionStrength(self.Handle()); })
+        .function("GetGumBonds", +[](const JsParticleSystem& self) { return gumBondsView(self.Handle()); })
+        .function("GetGumBondCount", +[](const JsParticleSystem& self) { return b2ParticleSystem_GetGumBondCount(self.Handle()); })
+        .function("GetGumBond", +[](const JsParticleSystem& self, int index) { return gumBondAt(self.Handle(), index); })
         .function("SetUserData", +[](JsParticleSystem& self, double value) { self.SetUserData(numberToUserData(value)); })
         .function("GetUserData", +[](const JsParticleSystem& self) { return userDataToNumber(self.GetUserData()); })
         .function("CreateParticle", &ParticleSystem::CreateParticle)

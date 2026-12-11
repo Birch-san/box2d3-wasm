@@ -278,6 +278,8 @@ enum ParticleBufferSlot {
     kPairCount,
     kTriads,
     kTriadCount,
+    kGumBonds,
+    kGumBondCount,
     kParticleBufferSlotCount,
 };
 
@@ -316,6 +318,8 @@ int getParticleBufferOffsets(b2ParticleSystemId id, uint32_t outPtr, int flags) 
     out[kPairCount] = b2ParticleSystem_GetPairCount(id);
     out[kTriads] = offsetOf(b2ParticleSystem_GetTriads(id));
     out[kTriadCount] = b2ParticleSystem_GetTriadCount(id);
+    out[kGumBonds] = offsetOf(b2ParticleSystem_GetGumBonds(id));
+    out[kGumBondCount] = b2ParticleSystem_GetGumBondCount(id);
     return count;
 }
 
@@ -576,6 +580,8 @@ EMSCRIPTEN_BINDINGS(hotpaths) {
         .value("pairCount", kPairCount)
         .value("triads", kTriads)
         .value("triadCount", kTriadCount)
+        .value("gumBonds", kGumBonds)
+        .value("gumBondCount", kGumBondCount)
         .value("slotCount", kParticleBufferSlotCount)
         ;
     enum_<ParticleBufferFlag>("b2ParticleBufferFlag", enum_value_type::number)
