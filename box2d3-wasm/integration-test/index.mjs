@@ -1,5 +1,6 @@
 import { strict as assert } from 'assert';
 import Box2DFactory from '../build/dist/es/entry.mjs'
+import { testHotPaths } from './hotpaths.mjs';
 
 const box2d = await Box2DFactory({ pthreadCount: 3 });
 
@@ -468,3 +469,10 @@ const subStepCount = 4;
   taskSystem.delete();
   console.log(`👍 threaded world: ${counters.contactCount} contacts, up to ${maxTasks} tasks per step`);
 })();
+
+// Zero-garbage helpers against their allocating equivalents (allocation is measured by alloc.mjs)
+testHotPaths(box2d, 'deluxe');
+{
+  const { default: CompatFactory } = await import('../build/dist/es/entry-compat.mjs');
+  testHotPaths(await CompatFactory(), 'compat');
+}
