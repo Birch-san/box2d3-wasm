@@ -5,10 +5,19 @@
 # concatenation on every access (humanName + " getter"), and the setter allocates a destructors array
 # on every write, even for numbers and raw pointers, which have no destructor. Both are garbage in
 # hot loops (e.g. vec.x = 1.5 costs ~50 bytes). The patch precomputes the labels and, for argument
-# types without a destructor (destructorFunction === null, the same test Emscripten applies to
-# value_object field writes), calls the setter without the destructors array.
+# types without a destructor, calls the setter without the destructors array.
+#
+# "Without a destructor" is the same test Emscripten applies to value_object field writes, copied
+# from the generated _embind_finalize_value_object (which precedes the class property code): it was
+# `destructorFunction === null` up to Emscripten 6, and is `!usesDestructor` from 7 (which dropped
+# destructorFunction, so the old test silently never took the fast path).
 
-BEGIN { found1 = 0; found2 = 0; found3 = 0 }
+BEGIN { found0 = 0; found1 = 0; found2 = 0; found3 = 0; trivialTest = "" }
+
+!found0 && match($0, /if \(.*setterArgumentType\..* && !setterArgumentType\.argStackAlloc\) \{$/) {
+  trivialTest = substr($0, RSTART + 4, RLENGTH - 4 - 3)
+  found0 = 1
+}
 
 !found1 && index($0, "var humanName = `${classType.name}.${fieldName}`;") > 0 {
   print
@@ -31,7 +40,8 @@ BEGIN { found1 = 0; found2 = 0; found3 = 0 }
   print
   match($0, /^[ ]*/)
   indent = substr($0, 1, RLENGTH)
-  print indent "if (setterArgumentType.destructorFunction === null && !setterArgumentType.argStackAlloc) {"
+  if (!found0) { print "embind awk patch: did not find the value_object field write test before the class property setter" > "/dev/stderr"; exit 1 }
+  print indent "if (" trivialTest ") {"
   print indent "  setter(setterContext, ptr, setterArgumentType.toWireType(null, v));"
   print indent "  return;"
   print indent "}"
@@ -43,6 +53,7 @@ BEGIN { found1 = 0; found2 = 0; found3 = 0 }
 
 END {
   missing = 0
+  if (!found0) { print "embind awk patch: did not find the value_object field write test" > "/dev/stderr"; missing++ }
   if (!found1) { print "embind awk patch: did not find the class property humanName" > "/dev/stderr"; missing++ }
   if (!found2) { print "embind awk patch: did not find the class property getter" > "/dev/stderr"; missing++ }
   if (!found3) { print "embind awk patch: did not find the class property setter" > "/dev/stderr"; missing++ }
