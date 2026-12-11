@@ -163,7 +163,7 @@ function frame(dt) {
 
 Install [Node.js and npm][].
 
-The CI toolchain uses Emscripten 6.0.13 and TypeScript 7.x. Install TypeScript and yarn:
+The CI toolchain uses Emscripten 7.0.5 and TypeScript 7.x. Emscripten 6.0.13 still builds the same sources. Avoid Emscripten 7.0.2 to 7.0.4: 7.0.2 and 7.0.3 print a spurious Binaryen version warning, and 7.0.4 reports its version as 7.0.2. Emscripten 7 raised its default minimum browsers to Chrome 93, Firefox 92 and Safari 15.4. Install TypeScript and yarn:
 
 ```bash
 npm i -g typescript@7
