@@ -1,6 +1,6 @@
 {
   "name": "liquidfun3-wasm",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Box2D v3 for the web via wasm, with a particle system (LiquidFun re-imagined for Box2D v3: fluids, soft bodies, gum). box2d3-wasm plus particles.",
   "keywords": [
     "box2d",
